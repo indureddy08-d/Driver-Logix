@@ -1,30 +1,65 @@
-# ELD-Trip-Planner — HOS-Compliant Route Planning & Driver Log Sheet Generator
+# Driver Log Book / ELD Trip Planner
 
 ## Overview
 
-A full-stack web application for planning commercial truck trips with Hours of Service (HOS) compliance. Given a current location, pickup, and dropoff, the planner calculates a compliant route, schedules mandatory breaks, sleeper berth resets, and fuel stops, then generates printable ELD-style daily log sheets for each day of the trip.
+This repository contains a full-stack web application for planning commercial truck trips and generating HOS-compliant ELD-style log sheets.
 
-Built for property-carrying drivers operating under the **70-hour / 8-day cycle** (49 CFR Part 395).
+The app is designed as a role-based logistics portal with two primary user experiences:
+- **Truck Driver**: for trip planning, route compliance, and ELD logging
+- **Fleet Manager**: for posting dispatches, monitoring drivers, and tracking fleet status
+
+The frontend is a React app built with Vite. The backend is a Django REST API that handles routing, HOS compliance, trip planning, and log-sheet generation.
+
+---
+
+## App Flow
+
+1. The first screen is the **role-selection landing page**.
+2. Users choose either the **Truck Driver** or **Fleet Manager** portal.
+3. Each portal has its own signup/login flow and dashboard.
+
+### Driver flow
+- Landing page -> `/driver/login` or `/driver/signup`
+- After login -> `/driver/dashboard`
+- Driver actions: accept dispatches, plan trips, view HOS status, load recent trips, and print ELD logs
+
+### Manager flow
+- Landing page -> `/manager/login` or `/manager/signup`
+- After login -> `/manager/dashboard`
+- Manager actions: post dispatches, track drivers, view open/accepted/completed jobs, and oversee fleet operations
+
+---
+
+## User Journeys
+
+The app begins with a role-selection landing page. From there, users choose either the **Truck Driver** or **Fleet Manager** portal:
+
+- **Truck Driver**: logs in or signs up, then lands on the Driver Dashboard.
+  - The dashboard shows available dispatches, accepted trips, completed trips, and HOS status.
+  - Drivers can accept dispatches, plan trips, review route and HOS compliance, and generate ELD-style log sheets.
+  - Recent trips are stored locally so drivers can quickly reload previous plans.
+
+- **Fleet Manager**: logs in or signs up, then lands on the Manager Dashboard.
+  - The manager dashboard shows total dispatches, active drivers, completed jobs, and open assignments.
+  - Managers can post new dispatches, track driver progress, and oversee fleet operations.
+
+This role-based flow makes the application easy to understand for both dispatch coordinators and drivers.
 
 ---
 
 ## Key Features
 
 - Trip planning with current location, pickup, and dropoff inputs
-- 70-hour / 8-day cycle hours input and tracking
-- HOS compliance checking with compliant / cycle-low / cycle-exhausted status
+- HOS compliance tracking for 70-hour / 8-day cycle rules
 - Automatic 30-minute break scheduling after 8 cumulative driving hours
-- Sleeper berth reset handling (10-hour reset, resets 11h driving and 14h on-duty windows)
-- Fuel stop planning every 1,000 miles
+- Sleeper berth reset handling
+- Fuel stop planning for long-haul routes
 - Route summary with total distance, on-road days, and cycle hours remaining
-- Stop-by-stop timeline with arrival times, durations, and departures
-- Step-by-step route instructions with HOS context
-- Live map route display using OpenRouteService when `ORS_API_KEY` is configured
-- Fallback lookup-table routing when `ORS_API_KEY` is not set — trip planning still works fully
-- ELD-style daily log sheet generation (24-hour duty grid, hours summary, remarks, certification)
-- Print / Save as PDF support for ELD log sheets
-- Recent trip history stored locally in the browser
-- Optional live session tracker — separate from trip planning and ELD generation
+- Stop-by-stop timeline with arrival and departure times
+- Map display using OpenRouteService when `ORS_API_KEY` is configured
+- Fallback routing available when `ORS_API_KEY` is not set
+- Printable ELD-style daily log sheets
+- Local browser storage for recent trip history
 
 ---
 
@@ -34,54 +69,56 @@ Built for property-carrying drivers operating under the **70-hour / 8-day cycle*
 - React
 - Vite
 - Leaflet / OpenStreetMap
-- CSS
+- React Router DOM
 
 **Backend**
 - Django
 - Django REST Framework
-- SQLite (local development)
+- SQLite for local development
 - PostgreSQL-ready production settings
-- OpenRouteService API integration with fallback provider
+- Django CORS headers
 
 ---
 
 ## Project Structure
 
 ```
-ELD-Trip-Planner/
-├── backend/          # Django REST API — HOS engine, ELD generator, routing
-├── frontend/         # React app — trip form, results tabs, ELD log sheets
-├── README.md
-└── .gitignore
+backend/          # Django REST API — HOS engine, ELD generator, routing
+frontend/         # React app — trip form, results, ELD log sheets
+README.md
 ```
 
-**`backend/`** contains the Django project with apps for trip planning (`trips`), HOS rules (`compliance`), ELD log generation (`logs`), and routing (`routing`).
+**`backend/`** includes apps for trip planning (`trips`), HOS rules (`compliance`), ELD logs (`logs`), and routing (`routing`).
 
-**`frontend/`** contains the React application with components for the trip form, summary, map, stops timeline, route instructions, and ELD log sheets.
+**`frontend/`** contains the React app, UI components, auth pages, route planner views, and trip result screens.
 
 ---
 
 ## Environment Variables
 
-The backend requires a `.env` file at `backend/.env`. This file must **not** be committed to version control.
+The backend uses a `.env` file at `backend/.env`. This file should not be committed to source control.
 
-A template is provided at `backend/.env.example`. Copy it and fill in the values before running the server.
+Copy the example file and fill in required values:
 
-| Variable | Required | Description |
-|---|---|---|
-| `SECRET_KEY` | Yes | Django secret key |
-| `DJANGO_ENV` | Yes | Set to `local` for development |
-| `ALLOWED_HOSTS` | Production | Comma-separated allowed hostnames |
-| `CORS_ALLOWED_ORIGINS` | Production | Comma-separated allowed origins |
-| `ORS_API_KEY` | Optional | OpenRouteService API key |
+```powershell
+cd backend
+copy .env.example .env
+```
 
-**`ORS_API_KEY` is optional.** Without it, the app uses a built-in lookup table for distances and trip planning works fully. Live map coordinates and route polylines require a valid key. Free keys are available at [openrouteservice.org](https://openrouteservice.org/dev/#/signup).
+Required values:
+- `DJANGO_ENV=local`
+- `SECRET_KEY`
+
+Optional values:
+- `ORS_API_KEY` for OpenRouteService map/routing data
+
+If `ORS_API_KEY` is blank, the app falls back to its built-in routing provider.
 
 ---
 
 ## Backend Setup
 
-Run these commands in Windows PowerShell:
+From the `backend/` directory:
 
 ```powershell
 cd backend
@@ -93,11 +130,20 @@ python manage.py migrate
 python manage.py runserver
 ```
 
-The API will be available at `http://127.0.0.1:8000`.
+If the `backend/venv` virtual environment already exists, activate it directly:
+
+```powershell
+cd backend
+.\venv\Scripts\activate
+```
+
+The backend API will run at `http://127.0.0.1:8000`.
 
 ---
 
 ## Frontend Setup
+
+From the `frontend/` directory:
 
 ```powershell
 cd frontend
@@ -105,17 +151,17 @@ npm install
 npm run dev
 ```
 
-The app will be available at `http://localhost:5173`.
+The frontend development server runs at `http://localhost:5173`.
 
 ---
 
 ## Running the Full App
 
-1. Start the backend first: `python manage.py runserver` (from `backend/` with venv active)
-2. Start the frontend: `npm run dev` (from `frontend/`)
-3. Open `http://localhost:5173` in your browser
+1. Start the backend: `python manage.py runserver` from `backend/` with the virtual environment active.
+2. Start the frontend: `npm run dev` from `frontend/`.
+3. Open `http://localhost:5173` in your browser.
 
-The frontend expects the backend at `http://127.0.0.1:8000`. Both must be running for trip planning to work.
+The frontend expects the backend API at `http://127.0.0.1:8000`.
 
 ---
 
@@ -138,43 +184,10 @@ npm run build
 
 ---
 
-## Demo Scenarios
+## Notes
 
-Four built-in demo scenarios are available in the sidebar under **Demo scenarios**:
-
-| Scenario | Description |
-|---|---|
-| **Short Haul** | ~230 mi, same-day, no breaks required |
-| **Break Required** | ~520 mi, triggers mandatory 30-min off-duty break |
-| **Fuel Stop** | ~1,100 mi, long-haul route with fuel stop and sleeper berth reset |
-| **Cycle Exhausted** | 70h used at departure, shows cycle-limit warning |
-
-Click any demo button to pre-fill the form, then click **Plan Trip**.
-
----
-
-## Print / PDF
-
-ELD log sheets can be printed or saved as PDF directly from the **ELD Log Sheets** tab. Click **Print / Save as PDF** to open the browser print dialog. Each log day prints on one landscape Letter page.
-
----
-
-## Important Notes
-
-- This project is for planning, demonstration, and educational purposes.
-- It is not a certified ELD device and does not replace official telematics equipment.
-- The **Session Tracker** in the header is an optional live duty timer only. It is separate from trip planning and ELD log generation and does not affect any calculated output.
-- Production use would require verified routing data, legal review, and integration with a certified ELD system compliant with FMCSA regulations.
-- Route distances and drive times are estimates. Actual road conditions, traffic, and carrier policies will vary.
-
----
-
-## Final Submission Checklist
-
-- [ ] Backend tests pass — `python manage.py test`
-- [ ] Frontend lint passes — `npm run lint`
-- [ ] Frontend build passes — `npm run build`
-- [ ] `backend/.env` is not committed to version control
-- [ ] `ORS_API_KEY` is stored only in the local `.env` or production environment
-- [ ] All four demo scenarios tested and produce results
-- [ ] PDF export verified from the ELD Log Sheets tab
+- `backend/manage.py` loads `core.settings.local` for development.
+- Local development uses `backend/db.sqlite3` by default.
+- `frontend/package.json` defines `dev`, `build`, `lint`, and `preview` scripts.
+- `ORS_API_KEY` is optional and only required for live OpenRouteService routing.
+- This project is meant for planning/demo use and is not a certified ELD device.
