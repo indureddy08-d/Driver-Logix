@@ -12,28 +12,27 @@ Nothing outside this module needs to know which provider is active.
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
-
 from django.conf import settings
-
 from .providers.base import BaseRouteProvider, RouteResult, RouteProviderError
 from .providers.fallback import FallbackProvider
 
 logger = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=1)
+_provider: BaseRouteProvider | None = None
+
+
 def _build_provider() -> BaseRouteProvider:
     """
-    Instantiate the configured provider once per process.
-    lru_cache ensures we don't re-read settings on every request.
+    Build the routing provider from current Django settings.
+    Called once at first use — no lru_cache so a server restart always
+    picks up the latest ORS_API_KEY from .env.
     """
-    api_key = getattr(settings, "ORS_API_KEY", None)
+    api_key = getattr(settings, "ORS_API_KEY", "").strip()
 
     if api_key:
-        # Import lazily so the ORS dependency is only loaded when needed
         from .providers.openrouteservice import OpenRouteServiceProvider
-        logger.info("Routing: using OpenRouteService provider")
+        logger.info("Routing: using OpenRouteService provider (key length=%d)", len(api_key))
         return OpenRouteServiceProvider(api_key=api_key)
 
     logger.warning(
@@ -43,53 +42,28 @@ def _build_provider() -> BaseRouteProvider:
     return FallbackProvider()
 
 
-class RoutingService:
-    """
-    Stateless service. Instantiate per-request or use the module-level
-    `get_route()` convenience function.
-    """
-
-    def __init__(self) -> None:
-        self._primary = _build_provider()
-        self._fallback = FallbackProvider()
-
-    def get_route(
-        self,
-        origin: str,
-        waypoints: list[str] | None = None,
-        destination: str = "",
-    ) -> RouteResult:
-        """
-        Resolve a route. Falls back to the lookup table if the primary
-        provider raises RouteProviderError.
-        """
-        wps = waypoints or []
-
-        try:
-            result = self._primary.get_route(origin, wps, destination)
-            return result
-        except RouteProviderError as exc:
-            logger.warning(
-                "Primary routing provider failed (%s). Falling back to lookup table. Error: %s",
-                type(self._primary).__name__, exc,
-            )
-            return self._fallback.get_route(origin, wps, destination)
-
-
-# ── Module-level convenience ──────────────────────────────────────────────────
-
-@lru_cache(maxsize=1)
-def _get_service() -> RoutingService:
-    """
-    Return the process-level RoutingService singleton.
-    lru_cache is thread-safe — safe for both WSGI and threaded servers.
-    """
-    return RoutingService()
-
-
 def get_route(origin: str, waypoints: list[str] | None = None, destination: str = "") -> RouteResult:
     """
-    Module-level shortcut. Returns a cached RoutingService and resolves the route.
-    Use this in views and the trip planner — don't instantiate RoutingService directly.
+    Resolve a route. Builds the provider on first call, then reuses it.
+    Falls back to the lookup table if the primary provider fails.
     """
-    return _get_service().get_route(origin, waypoints or [], destination)
+    global _provider
+    if _provider is None:
+        _provider = _build_provider()
+
+    wps = waypoints or []
+    fallback = FallbackProvider()
+
+    try:
+        return _provider.get_route(origin, wps, destination)
+    except RouteProviderError as exc:
+        err_msg = str(exc)
+        # Location-not-found errors must surface to the user — silently
+        # falling back would produce a route to the wrong place entirely.
+        if "Could not find location" in err_msg:
+            raise
+        logger.warning(
+            "Primary routing provider failed (%s) for %s \u2192 %s. Error: %s",
+            type(_provider).__name__, origin, destination, exc,
+        )
+        return fallback.get_route(origin, wps, destination)

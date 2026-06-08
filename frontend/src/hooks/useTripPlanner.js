@@ -24,52 +24,52 @@ export const PRESETS = [
   {
     id: "short",
     label: "Short Haul",
-    description: "~230 mi · same-day · no breaks needed",
+    description: "~370 km · same-day · no breaks needed",
     form: {
-      current_location:         "Dallas, TX",
-      pickup_location:          "Fort Worth, TX",
-      dropoff_location:         "Austin, TX",
+      current_location:         "Mumbai, Maharashtra",
+      pickup_location:          "Pune, Maharashtra",
+      dropoff_location:         "Nashik, Maharashtra",
       current_cycle_used_hours: "4",
-      driver_name:              "James R. Mitchell",
-      carrier_name:             "Lone Star Freight Solutions LLC",
-      main_office_address:      "2500 Stemmons Fwy, Dallas, TX 75207",
-      vehicle_numbers:          "Unit 4821 / Trailer 9034",
+      driver_name:              "Rajesh Kumar",
+      carrier_name:             "Shree Ganesh Transport Pvt. Ltd.",
+      main_office_address:      "MIDC Industrial Area, Andheri East, Mumbai 400093",
+      vehicle_numbers:          "MH-04-AB-1234 / Trailer TN-09",
       co_driver_name:           "",
-      shipper_and_commodity:    "Texas Office Supply Co. — Office Paper, Palletized",
+      shipper_and_commodity:    "Reliance Industries — FMCG Goods, Palletised",
     },
   },
   {
     id: "break",
     label: "Break Required",
-    description: "~520 mi · triggers 30-min mandatory break",
+    description: "~840 km · triggers mandatory rest stop",
     form: {
-      current_location:         "Chicago, IL",
-      pickup_location:          "St. Louis, MO",
-      dropoff_location:         "Nashville, TN",
+      current_location:         "Delhi, NCR",
+      pickup_location:          "Jaipur, Rajasthan",
+      dropoff_location:         "Ahmedabad, Gujarat",
       current_cycle_used_hours: "20",
-      driver_name:              "Sandra L. Torres",
-      carrier_name:             "Central States Transport Inc.",
-      main_office_address:      "3200 S Ashland Ave, Chicago, IL 60608",
-      vehicle_numbers:          "Unit 7703 / Trailer 1122",
+      driver_name:              "Suresh Yadav",
+      carrier_name:             "Blue Dart Logistics Pvt. Ltd.",
+      main_office_address:      "Sector 18, Gurugram, Haryana 122015",
+      vehicle_numbers:          "DL-01-CA-5678 / Trailer RJ-14",
       co_driver_name:           "",
-      shipper_and_commodity:    "Heartland Food Distributors — Packaged Dry Goods",
+      shipper_and_commodity:    "Amul Dairy — Refrigerated Dairy Products",
     },
   },
   {
     id: "fuel",
     label: "Fuel Stop",
-    description: "~1,100 mi · forces mid-route fuel stop",
+    description: "~1,700 km · forces mid-route fuel stop",
     form: {
-      current_location:         "Los Angeles, CA",
-      pickup_location:          "Phoenix, AZ",
-      dropoff_location:         "Dallas, TX",
+      current_location:         "Chennai, Tamil Nadu",
+      pickup_location:          "Bengaluru, Karnataka",
+      dropoff_location:         "Hyderabad, Telangana",
       current_cycle_used_hours: "5",
-      driver_name:              "Robert D. Nguyen",
-      carrier_name:             "Southwest Long Haul Carriers LLC",
-      main_office_address:      "4750 E Washington St, Phoenix, AZ 85034",
-      vehicle_numbers:          "Unit 2290 / Trailer 5567",
+      driver_name:              "Venkatesh Reddy",
+      carrier_name:             "TCI Freight Ltd.",
+      main_office_address:      "Anna Salai, Chennai, Tamil Nadu 600002",
+      vehicle_numbers:          "TN-09-BZ-9012 / Trailer KA-05",
       co_driver_name:           "",
-      shipper_and_commodity:    "Sunbelt Electronics Inc. — Consumer Electronics, Boxed",
+      shipper_and_commodity:    "Samsung India — Consumer Electronics, Boxed",
     },
   },
   {
@@ -77,16 +77,16 @@ export const PRESETS = [
     label: "Cycle Exhausted",
     description: "70h used · shows cycle-limit warning",
     form: {
-      current_location:         "Atlanta, GA",
-      pickup_location:          "Charlotte, NC",
-      dropoff_location:         "Washington, DC",
+      current_location:         "Kolkata, West Bengal",
+      pickup_location:          "Patna, Bihar",
+      dropoff_location:         "Varanasi, Uttar Pradesh",
       current_cycle_used_hours: "70",
-      driver_name:              "Marcus T. Williams",
-      carrier_name:             "Southeast Express Logistics LLC",
-      main_office_address:      "2100 Marietta Blvd NW, Atlanta, GA 30318",
-      vehicle_numbers:          "Unit 6614 / Trailer 3381",
+      driver_name:              "Amit Singh",
+      carrier_name:             "Gati-KWE Pvt. Ltd.",
+      main_office_address:      "Park Street, Kolkata, West Bengal 700016",
+      vehicle_numbers:          "WB-02-CD-3456 / Trailer UP-65",
       co_driver_name:           "",
-      shipper_and_commodity:    "National Auto Parts Warehouse — Automotive Components",
+      shipper_and_commodity:    "Tata Steel — Automotive Components",
     },
   },
 ];
@@ -145,9 +145,30 @@ export function useTripPlanner() {
     setError(null);
   }, []);
 
+  const planDirect = useCallback(async (formData) => {
+    setForm(formData);
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    setActiveTab("summary");
+    try {
+      const data = await tripApi.planTrip({
+        ...formData,
+        current_cycle_used_hours: parseFloat(formData.current_cycle_used_hours),
+      });
+      setResult(data);
+      saveTrip(formData, data);
+    } catch (err) {
+      setResult(null);
+      setError({ message: err.message, status: err.status ?? null });
+    } finally {
+      setLoading(false);
+    }
+  }, [saveTrip]);
+
   return {
     form, result, loading, error, activeTab, setActiveTab,
-    handleChange, handleSubmit, reset, loadPreset,
+    handleChange, handleSubmit, reset, loadPreset, planDirect,
     recentTrips, loadRecentTrip, clearTrips, removeTrip,
   };
 }

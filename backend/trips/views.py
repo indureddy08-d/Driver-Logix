@@ -10,6 +10,7 @@ from .models import Trip, TripStop
 from .serializers import TripRequestSerializer, TripSerializer
 from .planner import plan
 from logs.models import ELDLog
+from logs.utils import calculate_cycle_hours
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,12 @@ class PlanTripView(APIView):
 
     Accepts trip inputs, runs the HOS planning engine, persists the
     full result, and returns it in a single response.
+
+    Cycle hours safety:
+      - If driver_email is provided, backend fetches actual cycle hours
+        from DriverDutyLog and ignores current_cycle_used_hours entirely.
+      - If driver_email is absent, current_cycle_used_hours is used as fallback.
+      - If backend-calculated cycle_hours >= 70, returns 422 immediately.
     """
 
     def post(self, request):
@@ -36,13 +43,60 @@ class PlanTripView(APIView):
             )
 
         data = serializer.validated_data
+        driver_email = data.get("driver_email", "").strip()
 
+        # ── Cycle hours: backend-authoritative when driver_email is present ──
+        if driver_email:
+            cycle = calculate_cycle_hours(driver_email)
+            cycle_used = cycle["total_cycle_hours_used"]
+
+            logger.info(
+                "PlanTrip cycle check: driver=%s used=%.2fh remaining=%.2fh logs=%d",
+                driver_email, cycle_used, cycle["cycle_hours_remaining"], cycle["any_logs_count"],
+            )
+
+            if not cycle["has_recent_logs"]:
+                return Response(
+                    {
+                        "error": "unprocessable_entity",
+                        "detail": (
+                            "No duty logs found for this driver in the last 8 days. "
+                            "Please add duty logs before planning a trip."
+                        ),
+                    },
+                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                )
+
+            if cycle_used >= 70.0:
+                return Response(
+                    {
+                        "error": "unprocessable_entity",
+                        "detail": (
+                            "Driver has reached the 70-hour HOS cycle limit. "
+                            "A 34-hour off-duty restart is required before planning a new trip."
+                        ),
+                    },
+                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                )
+        else:
+            # No driver_email — fall back to the frontend-supplied value
+            cycle_used = data["current_cycle_used_hours"]
+            logger.info(
+                "PlanTrip: no driver_email provided, using frontend cycle_used=%.2f",
+                cycle_used,
+            )
+
+        # Store the authoritative cycle value back so _persist uses it
+        data["current_cycle_used_hours"] = cycle_used
+
+        # ── Run the HOS planner ──────────────────────────────────────────────
         try:
             result = plan(
                 current_location=data["current_location"],
                 pickup_location=data["pickup_location"],
                 dropoff_location=data["dropoff_location"],
-                cycle_used=data["current_cycle_used_hours"],
+                cycle_used=cycle_used,
+                current_location_label=data.get("current_location_label") or None,
             )
         except ValueError as exc:
             logger.warning("HOS planning rejected: %s", exc)
@@ -50,7 +104,14 @@ class PlanTripView(APIView):
                 {"error": "unprocessable_entity", "detail": str(exc)},
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
-        except Exception:
+        except Exception as exc:
+            exc_str = str(exc)
+            if "Could not find location" in exc_str:
+                logger.warning("Location not found: %s", exc_str)
+                return Response(
+                    {"error": "unprocessable_entity", "detail": exc_str},
+                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                )
             logger.exception("Unexpected error during trip planning")
             return Response(
                 {"error": "internal_server_error", "detail": "An unexpected error occurred."},
@@ -68,8 +129,7 @@ class PlanTripView(APIView):
                 "eld_logs": result["eld_logs"],
                 "warnings": result["warnings"],
                 "assumptions": result["assumptions"],
-                # FMCSA RODS header fields — echoed back so the frontend
-                # can render them on the ELD log sheet without a second request.
+                "route": result["route"],
                 "driver_info": {
                     "driver_name":           data.get("driver_name", ""),
                     "carrier_name":          data.get("carrier_name", ""),
@@ -84,9 +144,6 @@ class PlanTripView(APIView):
 
     @staticmethod
     def _persist(data: dict, result: dict) -> Trip:
-        # Wrap all three writes in a single transaction. If TripStop or
-        # ELDLog bulk_create fails, the Trip row is rolled back too —
-        # no orphaned records.
         with transaction.atomic():
             trip = Trip.objects.create(
                 current_location=data["current_location"],
@@ -95,7 +152,6 @@ class PlanTripView(APIView):
                 current_cycle_used_hours=data["current_cycle_used_hours"],
                 total_distance_miles=result["summary"]["total_distance_miles"],
                 estimated_total_hours=result["summary"]["estimated_total_hours"],
-                # FMCSA RODS header fields
                 driver_name=data.get("driver_name", ""),
                 carrier_name=data.get("carrier_name", ""),
                 main_office_address=data.get("main_office_address", ""),

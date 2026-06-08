@@ -90,7 +90,7 @@
   /* text-transform: uppercase; letter-spacing: .6px;                       */
 }
 
-body { background: var(--c-bg); color: var(--c-text); font-family: var(--font); }
+.app { background: var(--c-bg); color: var(--c-text); font-family: var(--font); }
 #root { width: 100%; max-width: 100%; border: none; text-align: left; }
 
 /* ── App shell ──────────────────────────────────────────────────────────── */
@@ -316,6 +316,38 @@ body { background: var(--c-bg); color: var(--c-text); font-family: var(--font); 
     transition: color .15s;
   }
   .mobile-back-btn:hover { color: var(--c-accent-h); }
+}
+
+/* ── Full-width mode — form panel hidden (autoMode from My Trips) ── */
+.app-main-full {
+  grid-template-columns: 1fr;
+}
+.app-main-full .results-panel {
+  min-height: calc(100vh - 56px);
+}
+
+/* ── autoMode results wrapper — inside DriverLayout ── */
+.app-auto-results {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 120px);
+  margin: -24px -32px;   /* bleed to page-wrapper edges */
+  background: var(--c-bg);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.app-auto-results .results-panel {
+  min-height: calc(100vh - 120px);
+  background: var(--c-bg);
+}
+.app-auto-results .mobile-back-btn {
+  display: flex !important;
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  padding: 12px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-accent);
 }
 
 /* ── Form panel — flush left sidebar ── */

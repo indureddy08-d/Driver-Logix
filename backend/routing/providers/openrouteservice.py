@@ -21,7 +21,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 _GEOCODE_URL   = "https://api.openrouteservice.org/geocode/search"
-_DIRECTIONS_URL = "https://api.openrouteservice.org/v2/directions/driving-hgv"  # HGV = heavy goods vehicle
+_DIRECTIONS_URL = "https://api.openrouteservice.org/v2/directions/driving-car"
 _METERS_PER_MILE = 1609.344
 _SECONDS_PER_HOUR = 3600.0
 _REQUEST_TIMEOUT = 10  # seconds — never block the request thread indefinitely
@@ -44,6 +44,7 @@ class OpenRouteServiceProvider(BaseRouteProvider):
             "Authorization": api_key,
             "Accept": "application/json",
             "Content-Type": "application/json",
+            "api_key": api_key,
         })
 
     # ── Public interface ──────────────────────────────────────────────────────
@@ -55,35 +56,162 @@ class OpenRouteServiceProvider(BaseRouteProvider):
         destination: str,
     ) -> RouteResult:
         all_locations = [origin] + waypoints + [destination]
-        coordinates = [self._geocode(loc) for loc in all_locations]
-        return self._directions(all_locations, coordinates)
+        coordinates   = [self._geocode(loc) for loc in all_locations]
+        # Replace raw 'lat,lng' strings with human-readable names for labels
+        display_labels = [self._display_label(loc) for loc in all_locations]
+        return self._directions(display_labels, coordinates)
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
-    def _geocode(self, location: str) -> list[float]:
-        """Resolve a plain-text location to [lng, lat] for the ORS API."""
+    def _display_label(self, location: str) -> str:
+        """
+        Return a human-readable label for a location string.
+        If it's a raw 'lat,lng' coordinate, reverse-geocode it to a place name.
+        Otherwise return the original string as-is.
+        """
+        import re
+        coord_match = re.match(
+            r'^\s*(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$',
+            location.strip()
+        )
+        if not coord_match:
+            return location  # already a place name
+
+        lat = float(coord_match.group(1))
+        lng = float(coord_match.group(2))
+
         try:
             resp = self._session.get(
-                _GEOCODE_URL,
-                params={"text": location, "size": 1},
-                timeout=_REQUEST_TIMEOUT,
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": lat, "lon": lng, "format": "json", "accept-language": "en", "zoom": 10},
+                headers={"User-Agent": "DriveLogixAI/1.0"},
+                timeout=5,
             )
             resp.raise_for_status()
-        except requests.Timeout:
-            raise RouteProviderError(f"Geocoding timed out for '{location}'.")
-        except requests.RequestException as exc:
-            raise RouteProviderError(f"Geocoding failed for '{location}': {exc}") from exc
-
-        data = resp.json()
-        features = data.get("features", [])
-        if not features:
-            raise RouteProviderError(
-                f"Could not geocode '{location}'. "
-                "Try a more specific address (e.g. 'Chicago, IL, USA')."
+            data = resp.json()
+            addr = data.get("address", {})
+            # Always resolve to city level — never suburb/area
+            city = (
+                addr.get("city") or addr.get("town") or
+                addr.get("municipality") or addr.get("district") or
+                addr.get("county") or ""
             )
+            state = addr.get("state", "")
+            if city and state:
+                return f"{city}, {state}"
+            if city:
+                return city
+            # Fallback: first 2 parts of display_name
+            display = data.get("display_name", "")
+            if display:
+                parts = [p.strip() for p in display.split(",") if p.strip()]
+                if len(parts) >= 2:
+                    return f"{parts[0]}, {parts[1]}"
+                return parts[0] if parts else ""
+        except Exception:
+            pass
 
-        # ORS returns [lng, lat]
-        return features[0]["geometry"]["coordinates"]
+        # Last resort: show as "Near lat, lng"
+        return f"Near {lat:.4f}, {lng:.4f}"
+
+    def _geocode(self, location: str) -> list[float]:
+        """
+        Resolve a plain-text location to [lng, lat] for the ORS API.
+
+        If the location is already in 'lat,lng' format (from GPS/map picker),
+        return the coordinates directly without any API call.
+        Otherwise use the multi-attempt geocoding strategy.
+        """
+        # ── Direct coordinates: 'lat,lng' e.g. '15.364700,75.123456' ──
+        import re
+        coord_match = re.match(
+            r'^\s*(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$',
+            location.strip()
+        )
+        if coord_match:
+            lat = float(coord_match.group(1))
+            lng = float(coord_match.group(2))
+            logger.debug("Using direct coordinates for '%s': [%s, %s]", location, lng, lat)
+            return [lng, lat]  # ORS expects [lng, lat]
+
+        def _strip_area_prefix(loc: str) -> str:
+            """
+            Remove a leading area/locality prefix before the main city name.
+            e.g. 'MK Hubballi, Karnataka' -> 'Hubballi, Karnataka'
+                 'Sector 18 Gurugram, Haryana' -> 'Gurugram, Haryana'
+            Heuristic: if the first comma-segment has 2+ words, drop the first word.
+            """
+            parts = loc.split(",")
+            first = parts[0].strip().split()
+            if len(first) >= 2:
+                # Drop the first word (area prefix), keep rest
+                simplified_first = " ".join(first[1:])
+                return ", ".join([simplified_first] + parts[1:])
+            return loc
+
+        stripped = _strip_area_prefix(location)
+
+        attempts = [
+            # Attempt 1: India-scoped, original text
+            {"text": location,              "size": 1, "boundary.country": "IND"},
+            # Attempt 2: append ', India', India-scoped
+            {"text": f"{location}, India",  "size": 1, "boundary.country": "IND"},
+            # Attempt 3: strip area prefix, India-scoped
+            {"text": stripped,              "size": 1, "boundary.country": "IND"},
+            # Attempt 4: stripped + ', India', India-scoped
+            {"text": f"{stripped}, India",  "size": 1, "boundary.country": "IND"},
+            # Attempt 5: global search (handles non-Indian locations)
+            {"text": location,              "size": 1},
+        ]
+
+        # Deduplicate attempts (e.g. if stripping changed nothing)
+        seen, unique_attempts = set(), []
+        for a in attempts:
+            key = a["text"]
+            if key not in seen:
+                seen.add(key)
+                unique_attempts.append(a)
+
+        for params in unique_attempts:
+            try:
+                resp = self._session.get(
+                    _GEOCODE_URL,
+                    params=params,
+                    timeout=_REQUEST_TIMEOUT,
+                )
+                resp.raise_for_status()
+            except requests.Timeout:
+                raise RouteProviderError(f"Geocoding timed out for '{location}'.")
+            except requests.RequestException as exc:
+                raise RouteProviderError(f"Geocoding failed for '{location}': {exc}") from exc
+
+            features = resp.json().get("features", [])
+            if not features:
+                continue
+
+            props  = features[0].get("properties", {})
+            layer  = props.get("layer", "")
+            label  = props.get("label", location)
+            coords = features[0]["geometry"]["coordinates"]
+
+            # Reject country/continent-level results — these are useless centroids
+            # returned when ORS can't find the actual place (e.g. typo in city name).
+            _BAD_LAYERS = {"country", "continent", "empire", "dependency", "macroregion"}
+            if layer in _BAD_LAYERS:
+                logger.warning(
+                    "Geocode '%s' matched layer='%s' (label='%s') — too coarse, skipping.",
+                    location, layer, label,
+                )
+                continue
+
+            logger.debug("Geocoded '%s' -> '%s' %s", location, label, coords)
+            return coords  # [lng, lat]
+
+        raise RouteProviderError(
+            f"Could not find location: '{location}'. "
+            f"Please check the spelling and try a more specific name "
+            f"(e.g. 'Bengaluru, Karnataka' instead of 'Benglore')."
+        )
 
     def _directions(
         self,
@@ -91,11 +219,13 @@ class OpenRouteServiceProvider(BaseRouteProvider):
         coordinates: list[list[float]],
     ) -> RouteResult:
         """Call the ORS Directions API and parse the response into RouteResult."""
+        # ORS always returns distance in metres in the response body.
+        # The 'units' key in the POST body is NOT supported by the v2 endpoint.
+        # We convert metres → miles ourselves in _parse_directions.
         payload: dict[str, Any] = {
             "coordinates": coordinates,
             "instructions": True,   # required — ORS omits segments[] when False
             "geometry": True,
-            "units": "mi",
             "geometry_simplify": False,
         }
 
@@ -132,7 +262,8 @@ class OpenRouteServiceProvider(BaseRouteProvider):
         route = routes[0]
         summary = route["summary"]
 
-        total_miles = summary["distance"]
+        # ORS returns distance in metres — convert to miles
+        total_miles = summary["distance"] / _METERS_PER_MILE
         total_hours = summary["duration"] / _SECONDS_PER_HOUR
 
         # Decode the full route geometry (ORS returns encoded polyline by default)
@@ -155,7 +286,8 @@ class OpenRouteServiceProvider(BaseRouteProvider):
             from_label = labels[i] if i < len(labels) else f"Waypoint {i}"
             to_label   = labels[i + 1] if (i + 1) < len(labels) else labels[-1]
 
-            leg_miles = seg["distance"]
+            # ORS segment distance is also in metres
+            leg_miles = seg["distance"] / _METERS_PER_MILE
             leg_hours = seg["duration"] / _SECONDS_PER_HOUR
 
             # Slice the coordinates that belong to this leg

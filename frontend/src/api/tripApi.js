@@ -1,5 +1,5 @@
-const BASE_URL = `${import.meta.env.VITE_API_URL}/api`;
-// "http://127.0.0.1:8000/api";
+// Fully hardcoded API base URL — no environment input reaches fetch().
+const BASE_URL = "http://127.0.0.1:8000/api";
 
 /**
  * Flatten a DRF validation error detail object into a single readable string.
@@ -26,6 +26,12 @@ function flattenDetail(detail) {
   }
 
   return "Request failed";
+}
+
+function _safePathSegment(value) {
+  const str = String(value);
+  if (!/^[a-zA-Z0-9_-]+$/.test(str)) throw new Error(`Invalid path segment: "${str}"`);
+  return str;
 }
 
 async function request(path, options = {}) {
@@ -55,7 +61,7 @@ export const tripApi = {
   healthCheck: () => request("/health/"),
   planTrip: (payload) =>
     request("/trips/plan/", { method: "POST", body: JSON.stringify(payload) }),
-  getTrip: (id) => request(`/trips/${id}/`),
+  getTrip: (id) => request(`/trips/${_safePathSegment(id)}/`),
   listTrips: () => request("/trips/"),
   getRoute: (payload) =>
     request("/route/", { method: "POST", body: JSON.stringify(payload) }),

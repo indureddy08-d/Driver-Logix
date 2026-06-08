@@ -7,26 +7,38 @@ class TripRequestSerializer(serializers.Serializer):
     current_location = serializers.CharField(max_length=255, trim_whitespace=True)
     pickup_location  = serializers.CharField(max_length=255, trim_whitespace=True)
     dropoff_location = serializers.CharField(max_length=255, trim_whitespace=True)
-    # Accept 0–70. Values at 70 are structurally valid inputs — the planner
-    # enforces the compliance rule and returns a 422 with a clear message.
+
+    # Optional human-readable label for current_location when GPS coords are used
+    current_location_label = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
+
+    # driver_email — optional. When provided, backend calculates cycle hours
+    # from DriverDutyLog and ignores current_cycle_used_hours entirely.
+    # When absent, current_cycle_used_hours is used as a fallback.
+    driver_email = serializers.EmailField(required=False, allow_blank=True, default="")
+
+    # Kept for backward compatibility when driver_email is not provided.
+    # Ignored by the view when driver_email is present.
     current_cycle_used_hours = serializers.FloatField(
+        required=False,
+        default=0.0,
         min_value=0,
         max_value=70,
         error_messages={
-            "min_value": "Cycle hours cannot be negative. Enter a value between 0 and 70.",
-            "max_value": "Cycle hours cannot exceed 70. Enter a value between 0 and 70.",
+            "min_value": "Cycle hours cannot be negative.",
+            "max_value": "Cycle hours cannot exceed 70.",
             "invalid":   "Enter a valid number for cycle hours used (e.g. 24 or 36.5).",
         },
     )
 
-    # FMCSA RODS header fields (49 CFR 395.8) — all optional so existing
-    # integrations don't break, but rendered on the ELD log sheet when provided.
-    driver_name            = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
-    carrier_name           = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
-    main_office_address    = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
-    vehicle_numbers        = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
-    co_driver_name         = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
-    shipper_and_commodity  = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    # FMCSA RODS header fields (49 CFR 395.8)
+    driver_name           = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    carrier_name          = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    main_office_address   = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    vehicle_numbers       = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    co_driver_name        = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
+    shipper_and_commodity = serializers.CharField(max_length=255, required=False, allow_blank=True, default="", trim_whitespace=True)
 
     def validate(self, data):
         if data["pickup_location"].lower() == data["dropoff_location"].lower():
@@ -61,7 +73,6 @@ class TripSerializer(serializers.ModelSerializer):
             "id", "current_location", "pickup_location", "dropoff_location",
             "current_cycle_used_hours", "total_distance_miles",
             "estimated_total_hours", "created_at",
-            # FMCSA RODS header fields
             "driver_name", "carrier_name", "main_office_address",
             "vehicle_numbers", "co_driver_name", "shipper_and_commodity",
             "stops", "eld_logs",

@@ -1,0 +1,249 @@
+/*
+ * trip-results-light.css
+ * Overrides all dark App.css CSS variables inside .trip-results-light
+ * so every result component renders correctly on a white background.
+ * No component logic is touched — only colors change.
+ */
+
+.trip-results-light {
+  /* Surfaces */
+  --c-bg:        #f8fafc;
+  --c-surface:   #ffffff;
+  --c-surface2:  #f1f5f9;
+  --c-surface3:  #e2e8f0;
+  --c-border:    #e2e8f0;
+  --c-border-s:  #f1f5f9;
+
+  /* Text */
+  --c-text:      #0f172a;
+  --c-text-2:    #475569;
+  --c-muted:     #94a3b8;
+
+  /* Accent — keep blue */
+  --c-accent:     #2563eb;
+  --c-accent-h:   #1d4ed8;
+  --c-accent-dim: rgba(37,99,235,.08);
+
+  /* Status */
+  --c-success: #059669;
+  --c-warn:    #d97706;
+  --c-danger:  #dc2626;
+  --c-purple:  #7c3aed;
+
+  /* Stop colors */
+  --stop-pre-trip: #6366f1;
+  --stop-pickup:   #2563eb;
+  --stop-dropoff:  #059669;
+  --stop-rest:     #d97706;
+  --stop-sleeper:  #7c3aed;
+  --stop-fuel:     #dc2626;
+
+  /* Typography */
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'SF Mono', Monaco, Consolas, 'Courier New', monospace;
+
+  /* Spacing & radius — unchanged */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px;
+  --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+  --r-0: 0px; --r-1: 3px; --r-2: 5px; --r-3: 8px;
+  --radius-xs: 3px; --radius-sm: 5px; --radius-md: 8px; --radius-lg: 12px;
+  --t-xs: 10px; --t-sm: 11px; --t-base: 12px; --t-md: 13px;
+  --t-lg: 15px; --t-xl: 18px; --t-2xl: 22px;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,.08);
+  --shadow-md: 0 4px 16px rgba(0,0,0,.1);
+
+  background: #f8fafc;
+  color: #0f172a;
+  font-family: var(--font);
+}
+
+/* ── Tab bar ── */
+.trip-results-light .tab-bar {
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+}
+.trip-results-light .tab-btn {
+  color: #64748b;
+}
+.trip-results-light .tab-btn:hover { color: #334155; }
+.trip-results-light .tab-btn.active {
+  color: #0f172a;
+  border-bottom-color: #2563eb;
+}
+.trip-results-light .tab-badge {
+  background: #f1f5f9;
+  color: #64748b;
+}
+.trip-results-light .tab-btn.active .tab-badge {
+  background: rgba(37,99,235,.1);
+  color: #2563eb;
+}
+.trip-results-light .live-badge {
+  background: rgba(5,150,105,.1) !important;
+  color: #059669 !important;
+}
+
+/* ── Tab content area ── */
+.trip-results-light .tab-content {
+  background: #f8fafc;
+  padding: 20px;
+}
+
+/* ── Summary card ── */
+.trip-results-light .summary-primary {
+  background: #ffffff;
+  border-color: #e2e8f0;
+}
+.trip-results-light .summary-primary-value  { color: #0f172a; }
+.trip-results-light .summary-primary-label  { color: #64748b; }
+.trip-results-light .summary-primary-divider { background: #e2e8f0; }
+.trip-results-light .summary-primary-warn   { color: #d97706; }
+
+.trip-results-light .summary-detail-col {
+  background: #ffffff;
+  border-color: #e2e8f0;
+}
+.trip-results-light .summary-detail-heading { color: #64748b; border-bottom-color: #f1f5f9; }
+.trip-results-light .summary-detail-row     { border-bottom-color: #f1f5f9; }
+.trip-results-light .summary-detail-row dt  { color: #94a3b8; }
+.trip-results-light .summary-detail-row dd  { color: #0f172a; }
+.trip-results-light .summary-detail-warn dt,
+.trip-results-light .summary-detail-warn dd { color: #d97706; }
+
+.trip-results-light .summary-footnote       { border-top-color: #e2e8f0; }
+.trip-results-light .summary-footnote-text  { color: #64748b; }
+.trip-results-light .summary-footnote-toggle { border-color: #e2e8f0; }
+.trip-results-light .summary-footnote-toggle:hover { color: #2563eb; border-color: rgba(37,99,235,.3); background: rgba(37,99,235,.05); }
+.trip-results-light .summary-footnote-toggle-label { color: #475569; }
+
+.trip-results-light .assump-detail-list { border-color: #e2e8f0; background: #ffffff; }
+.trip-results-light .assump-detail-row  { border-bottom-color: #f1f5f9; }
+.trip-results-light .assump-detail-label { color: #475569; }
+.trip-results-light .assump-detail-msg   { color: #0f172a; }
+
+/* ── Compliance status ── */
+.trip-results-light .cs-clean { color: #475569; }
+.trip-results-light .cs-badge-label { font-size: 12px; }
+
+/* ── Notices ── */
+.trip-results-light .notice-item { font-size: 12px; }
+.trip-results-light .notice-warn   { background: rgba(217,119,6,.07);  border-color: rgba(217,119,6,.25);  color: #92400e; }
+.trip-results-light .notice-danger { background: rgba(220,38,38,.07);  border-color: rgba(220,38,38,.25);  color: #991b1b; }
+.trip-results-light .notice-info   { background: rgba(37,99,235,.07);  border-color: rgba(37,99,235,.25);  color: #1e40af; }
+
+/* ── Timeline ── */
+.trip-results-light .tl-segment-line    { background: #e2e8f0; }
+.trip-results-light .tl-segment-miles   { color: #475569; background: #f8fafc; }
+.trip-results-light .tl-dest-hour       { color: #475569; }
+.trip-results-light .tl-dest-time-label { color: #94a3b8; }
+.trip-results-light .tl-dest-location   { color: #0f172a; }
+.trip-results-light .tl-dest-meta-row   { color: #64748b; }
+.trip-results-light .tl-rest            { background: #ffffff; }
+.trip-results-light .tl-rest-sublabel   { color: #64748b; }
+.trip-results-light .tl-rest-duration   { color: #0f172a; }
+.trip-results-light .tl-rest-window     { color: #94a3b8; }
+.trip-results-light .tl-service         { color: #64748b; }
+.trip-results-light .tl-service-location { color: #475569; }
+.trip-results-light .tl-service-times   { color: #94a3b8; }
+.trip-results-light .tl-service-sublabel { color: #94a3b8; }
+
+/* ── Route instructions ── */
+.trip-results-light .ri-row             { border-bottom-color: #f1f5f9; }
+.trip-results-light .ri-row-accent      { border-radius: 0 6px 6px 0; }
+.trip-results-light .ri-title           { color: #0f172a; }
+.trip-results-light .ri-data-num        { color: #475569; }
+.trip-results-light .ri-prose           { color: #64748b; }
+.trip-results-light .ri-cfr             { color: #94a3b8; }
+
+/* ── ELD log cards ── */
+.trip-results-light .eld-form-card {
+  border-color: #e2e8f0;
+  border-top-color: #2563eb;
+  background: #ffffff;
+}
+.trip-results-light .eld-form-card-header {
+  background: #f8fafc;
+  border-bottom-color: #e2e8f0;
+}
+.trip-results-light .eld-form-day-label   { color: #94a3b8; }
+.trip-results-light .eld-form-day-num     { color: #2563eb; }
+.trip-results-light .eld-form-day-date    { color: #64748b; }
+.trip-results-light .eld-form-header-day  { border-right-color: #e2e8f0; }
+.trip-results-light .eld-form-header-reg  { color: #0f172a; }
+.trip-results-light .eld-form-header-cycle { color: #64748b; }
+.trip-results-light .eld-form-header-right { border-left-color: #e2e8f0; }
+.trip-results-light .eld-form-field-label  { color: #94a3b8; }
+.trip-results-light .eld-form-field-value  { color: #0f172a; }
+.trip-results-light .eld-form-miles-val    { color: #059669; }
+
+.trip-results-light .eld-rods-meta        { background: #f8fafc; border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-rods-row         { border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-rods-cell        { border-right-color: #e2e8f0; }
+.trip-results-light .eld-rods-label       { color: #94a3b8; }
+.trip-results-light .eld-rods-value       { color: #0f172a; }
+.trip-results-light .eld-rods-empty       { color: #cbd5e1; }
+.trip-results-light .eld-rods-helper      { background: rgba(37,99,235,.05); border-bottom-color: #e2e8f0; color: #64748b; }
+
+.trip-results-light .eld-form-grid        { border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-form-header-row  { background: #f8fafc; border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-form-duty-row    { border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-form-row-label   { color: #334155; border-right-color: #e2e8f0; }
+.trip-results-light .eld-form-hour-col    { border-right-color: #e2e8f0; }
+.trip-results-light .eld-form-hour-label  { color: #94a3b8; }
+.trip-results-light .eld-form-track-ruled { background: #ffffff; }
+.trip-results-light .eld-form-ampm-row    { background: #f8fafc; border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-form-ampm-label  { color: #94a3b8; }
+.trip-results-light .eld-form-noon-line   { background: #e2e8f0; }
+.trip-results-light .eld-form-col-line    { background: #e2e8f0; opacity: 1; }
+.trip-results-light .eld-form-col-line-major { background: #cbd5e1; opacity: 1; }
+.trip-results-light .eld-form-halfhour-tick  { background: #cbd5e1; opacity: 1; }
+.trip-results-light .eld-form-total-col   { border-left-color: #e2e8f0; }
+.trip-results-light .eld-form-total-heading { color: #64748b; }
+.trip-results-light .eld-form-total-value   { color: #0f172a; }
+.trip-results-light .eld-form-total-zero    { color: #cbd5e1; }
+
+.trip-results-light .eld-form-summary       { background: #f8fafc; border-bottom-color: #e2e8f0; }
+.trip-results-light .eld-form-summary-grid  { border-color: #e2e8f0; }
+.trip-results-light .eld-form-summary-cell  { border-right-color: #e2e8f0; }
+.trip-results-light .eld-form-summary-total { background: #f1f5f9; border-left-color: #e2e8f0; }
+.trip-results-light .eld-form-summary-name  { color: #64748b; }
+.trip-results-light .eld-form-summary-val   { color: #0f172a; }
+.trip-results-light .eld-form-summary-total .eld-form-summary-name { color: #334155; }
+
+.trip-results-light .eld-form-remarks       { background: #ffffff; }
+.trip-results-light .eld-form-remarks-label { color: #64748b; }
+.trip-results-light .eld-form-remark-row    { border-bottom-color: #f1f5f9; }
+.trip-results-light .eld-form-remark-num    { color: #94a3b8; }
+.trip-results-light .eld-form-remark-text   { color: #0f172a; }
+
+.trip-results-light .eld-certification      { background: #f8fafc; border-top-color: #e2e8f0; }
+.trip-results-light .eld-cert-field-label   { color: #94a3b8; }
+.trip-results-light .eld-cert-line          { background: #334155; opacity: .3; }
+.trip-results-light .eld-cert-name          { color: #0f172a; }
+.trip-results-light .eld-cert-name-empty    { color: #94a3b8; }
+.trip-results-light .eld-cert-date-value    { color: #475569; }
+.trip-results-light .eld-cert-statement     { color: #475569; border-top-color: #e2e8f0; opacity: 1; }
+
+.trip-results-light .eld-print-toolbar      { border-bottom: 1px solid #e2e8f0; padding-bottom: 16px; }
+.trip-results-light .eld-print-info         { color: #64748b; }
+.trip-results-light .eld-print-btn {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #334155;
+}
+.trip-results-light .eld-print-btn:hover {
+  border-color: #2563eb;
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+/* ── Error / empty states ── */
+.trip-results-light .timeline-empty,
+.trip-results-light .eld-empty { color: #94a3b8; }
+
+/* ── Route map ── */
+.trip-results-light .route-map-wrap { background: transparent; }
+.trip-results-light .leaflet-map    { border-color: #e2e8f0; }
+.trip-results-light .map-no-coords  { background: #ffffff; border-color: #e2e8f0; color: #64748b; }
+.trip-results-light .route-totals   { color: #475569; }
+.trip-results-light .provider-badge.fallback { background: #f1f5f9; border-color: #e2e8f0; color: #64748b; }

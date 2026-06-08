@@ -1,6 +1,7 @@
 import { ArrowRight, Loader2, ChevronDown, ChevronUp, FileText } from "lucide-react";
 import { useState } from "react";
 import { PRESETS } from "../hooks/useTripPlanner";
+import LocationAutocomplete from "./LocationAutocomplete";
 
 // ── Field definitions ─────────────────────────────────────────────────────────
 
@@ -34,24 +35,18 @@ function RouteFields({ form, onChange }) {
         const isLast = idx === LOCATION_FIELDS.length - 1;
         return (
           <div key={name} className="route-field-row">
-            {/* Rail: dot + connecting line */}
             <div className="route-rail">
               <div className={`route-dot route-dot-${role}`} />
               {!isLast && <div className="route-line" />}
             </div>
-
-            {/* Field */}
             <div className="route-field">
               <label className="route-field-label" htmlFor={name}>{label}</label>
-              <input
-                id={name}
-                className="field-input"
-                type="text"
-                name={name}
-                value={form[name]}
-                onChange={onChange}
+              <LocationAutocomplete
+                id={name} name={name} value={form[name]}
                 placeholder={placeholder}
+                className="field-input"
                 required
+                onChange={onChange}
               />
             </div>
           </div>
@@ -102,12 +97,12 @@ function CycleField({ value, onChange }) {
 // Single-column layout — sidebar is 340px, not wide enough for two columns.
 
 const RODS_FIELDS = [
-  { name: "driver_name",           label: "Driver Name",          placeholder: "Full legal name" },
-  { name: "co_driver_name",        label: "Co-Driver Name",       placeholder: "N/A if solo" },
-  { name: "carrier_name",          label: "Carrier Name",         placeholder: "Motor carrier name" },
-  { name: "main_office_address",   label: "Main Office Address",  placeholder: "City, State" },
-  { name: "vehicle_numbers",       label: "Truck / Trailer #",    placeholder: "Unit numbers or license plate" },
-  { name: "shipper_and_commodity", label: "Shipper & Commodity",  placeholder: "Shipper name — cargo type" },
+  { name: "driver_name",           label: "Driver Name",           placeholder: "Full legal name" },
+  { name: "co_driver_name",        label: "Co-Driver Name",        placeholder: "N/A if solo" },
+  { name: "carrier_name",          label: "Transport Company",     placeholder: "e.g. Shree Ganesh Transport Pvt. Ltd." },
+  { name: "main_office_address",   label: "Main Office Address",   placeholder: "City, State" },
+  { name: "vehicle_numbers",       label: "Vehicle Reg. Number",   placeholder: "e.g. MH-04-AB-1234" },
+  { name: "shipper_and_commodity", label: "Consignor & Commodity", placeholder: "Consignor name — cargo type" },
 ];
 
 function RODSFields({ form, onChange }) {

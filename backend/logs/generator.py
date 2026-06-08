@@ -8,8 +8,16 @@ This module has zero Django dependencies — it's pure Python so it
 can be unit-tested without standing up the ORM.
 """
 from __future__ import annotations
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone, datetime
+from typing import NamedTuple
 from compliance.hos_rules import AVG_SPEED_MPH
+
+
+class _DayTail(NamedTuple):
+    driving_h: float
+    day_miles: float
+    off_duty_h: float
+    timeline: list[dict]
 
 
 def generate(stops: list[dict], total_hours: float, start_date: date | None = None) -> list[dict]:
@@ -27,100 +35,117 @@ def generate(stops: list[dict], total_hours: float, start_date: date | None = No
     if not stops:
         return []
 
-    origin_date = start_date or date.today()
+    origin_date = start_date or datetime.now(tz=timezone.utc).date()
     num_days = int(total_hours / 24) + 1
     logs: list[dict] = []
 
     for day_idx in range(num_days):
-        day_start = day_idx * 24.0
-        day_end = day_start + 24.0
-
-        driving_h = 0.0
-        on_duty_nd_h = 0.0
-        sleeper_h = 0.0
-        off_duty_h = 0.0
-        day_miles = 0.0
-        timeline: list[dict] = []
-        remarks: list[str] = []
-
-        # prev_hour tracks where we are within this day's window.
-        # Reset to day_start each iteration — do NOT carry over from the
-        # previous day, as a stop ending after midnight is handled by the
-        # clip logic (max/min) below.
-        prev_hour = day_start
-
-        for stop in stops:
-            s_start = stop["arrival_hour"]
-            s_end = s_start + stop["duration_hours"]
-
-            # Skip stops entirely outside this day
-            if s_end <= day_start or s_start >= day_end:
-                continue
-
-            # Driving gap before this stop
-            gap_start = max(prev_hour, day_start)
-            gap_end = min(s_start, day_end)
-            if gap_end > gap_start:
-                gap_h = gap_end - gap_start
-                driving_h += gap_h
-                day_miles += gap_h * AVG_SPEED_MPH
-                timeline.append(_segment("D", "Driving", gap_start - day_start, gap_end - day_start))
-
-            # The stop itself (clipped to this day)
-            seg_start = max(s_start, day_start)
-            seg_end = min(s_end, day_end)
-            seg_h = seg_end - seg_start
-
-            status, label = _stop_duty_status(stop["stop_type"])
-
-            if status == "SB":
-                sleeper_h += seg_h
-            elif status == "ON":
-                on_duty_nd_h += seg_h
-            else:
-                off_duty_h += seg_h
-
-            timeline.append(_segment(status, label, seg_start - day_start, seg_end - day_start))
-
-            # Generate a logbook-style remark for this stop on the day it starts.
-            # Format: "Location — Duty Status (context)"
-            # Only on the start day — avoids duplicates for midnight-spanning stops.
-            if s_start >= day_start:
-                remark = _build_remark(stop)
-                if remark:
-                    remarks.append(remark)
-
-            prev_hour = s_end
-
-        # Tail of the day — after the last stop
-        tail_start = max(prev_hour, day_start)
-        if tail_start < day_end:
-            tail_h = day_end - tail_start
-            last_stop_end = stops[-1]["arrival_hour"] + stops[-1]["duration_hours"]
-
-            if tail_start >= last_stop_end:
-                off_duty_h += tail_h
-                timeline.append(_segment("OFF", "Off Duty", tail_start - day_start, day_end - day_start))
-            else:
-                driving_h += tail_h
-                day_miles += tail_h * AVG_SPEED_MPH
-                timeline.append(_segment("D", "Driving", tail_start - day_start, day_end - day_start))
-
-        # Only emit days with actual on-duty or driving activity
-        if driving_h + on_duty_nd_h + sleeper_h > 0:
-            logs.append({
-                "day_number": day_idx + 1,
-                "log_date": str(origin_date + timedelta(days=day_idx)),
-                "driving_hours": round(driving_h, 2),
-                "on_duty_not_driving_hours": round(on_duty_nd_h, 2),
-                "sleeper_berth_hours": round(sleeper_h, 2),
-                "off_duty_hours": round(off_duty_h, 2),
-                "total_miles": round(day_miles, 1),
-                "timeline": timeline,
-                "remarks": "; ".join(remarks) if remarks else "",
-            })
+        log = _build_day_log(stops, day_idx, origin_date)
+        if log is not None:
+            logs.append(log)
 
     return logs
+
+
+def _build_day_log(stops: list[dict], day_idx: int, origin_date: date) -> dict | None:
+    """Build a single ELD log entry for one calendar day. Returns None if no activity."""
+    day_start = day_idx * 24.0
+    day_end = day_start + 24.0
+
+    driving_h = 0.0
+    on_duty_nd_h = 0.0
+    sleeper_h = 0.0
+    off_duty_h = 0.0
+    day_miles = 0.0
+    timeline: list[dict] = []
+    remarks: list[str] = []
+    prev_hour = day_start
+
+    for stop in stops:
+        s_start = stop["arrival_hour"]
+        s_end = s_start + stop["duration_hours"]
+
+        if s_end <= day_start or s_start >= day_end:
+            continue
+
+        # Driving gap before this stop
+        gap_start = max(prev_hour, day_start)
+        gap_end = min(s_start, day_end)
+        if gap_end > gap_start:
+            gap_h = gap_end - gap_start
+            driving_h += gap_h
+            day_miles += gap_h * AVG_SPEED_MPH
+            timeline.append(_segment("D", "Driving", gap_start - day_start, gap_end - day_start))
+
+        seg_start = max(s_start, day_start)
+        seg_end = min(s_end, day_end)
+        seg_h = seg_end - seg_start
+        status, label = _stop_duty_status(stop["stop_type"])
+
+        if status == "SB":
+            sleeper_h += seg_h
+        elif status == "ON":
+            on_duty_nd_h += seg_h
+        else:
+            off_duty_h += seg_h
+
+        timeline.append(_segment(status, label, seg_start - day_start, seg_end - day_start))
+
+        if s_start >= day_start:
+            remark = _build_remark(stop)
+            if remark:
+                remarks.append(remark)
+
+        prev_hour = s_end
+
+    tail = _apply_day_tail(
+        stops, prev_hour, day_start, day_end, driving_h, day_miles, off_duty_h, timeline
+    )
+    driving_h, day_miles, off_duty_h, timeline = tail.driving_h, tail.day_miles, tail.off_duty_h, tail.timeline
+
+    if driving_h + on_duty_nd_h + sleeper_h == 0:
+        return None
+
+    return {
+        "day_number": day_idx + 1,
+        "log_date": str(origin_date + timedelta(days=day_idx)),
+        "driving_hours": round(driving_h, 2),
+        "on_duty_not_driving_hours": round(on_duty_nd_h, 2),
+        "sleeper_berth_hours": round(sleeper_h, 2),
+        "off_duty_hours": round(off_duty_h, 2),
+        "total_miles": round(day_miles, 1),
+        "timeline": timeline,
+        "remarks": "; ".join(remarks) if remarks else "",
+    }
+
+
+def _apply_day_tail(
+    stops: list[dict],
+    prev_hour: float,
+    day_start: float,
+    day_end: float,
+    driving_h: float,
+    day_miles: float,
+    off_duty_h: float,
+    timeline: list[dict],
+) -> _DayTail:
+    """Fill the tail of a day window after the last stop that touches it."""
+    tail_start = max(prev_hour, day_start)
+    if tail_start >= day_end:
+        return _DayTail(driving_h, day_miles, off_duty_h, timeline)
+
+    tail_h = day_end - tail_start
+    last_stop_end = stops[-1]["arrival_hour"] + stops[-1]["duration_hours"]
+
+    if tail_start >= last_stop_end:
+        off_duty_h += tail_h
+        timeline.append(_segment("OFF", "Off Duty", tail_start - day_start, day_end - day_start))
+    else:
+        driving_h += tail_h
+        day_miles += tail_h * AVG_SPEED_MPH
+        timeline.append(_segment("D", "Driving", tail_start - day_start, day_end - day_start))
+
+    return _DayTail(driving_h, day_miles, off_duty_h, timeline)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -151,8 +176,9 @@ def _build_remark(stop: dict) -> str:
     For split sleeper berth stops, the remark distinguishes the long (8h)
     and short (2h) periods so the log is unambiguous.
     """
-    location = stop.get("location_name", "")
-    stop_type = stop.get("stop_type", "")
+    import html
+    location = html.escape(stop.get("location_name", ""))
+    stop_type = html.escape(stop.get("stop_type", ""))
     duration = stop.get("duration_hours", 0)
 
     def _sleeper_remark(loc: str) -> str:

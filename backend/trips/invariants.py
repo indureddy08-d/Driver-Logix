@@ -224,61 +224,87 @@ def _check_eld_contains_pickup_and_dropoff(stops: list[dict], eld_logs: list[dic
     )
 
 
+def _get_all_timeline(eld_logs: list[dict]) -> list[dict]:
+    return [seg for log in eld_logs for seg in log["timeline"]]
+
+
+def _assert_stop_status_in_eld(
+    stops: list[dict],
+    eld_logs: list[dict],
+    stop_type: str,
+    expected_status: str,
+    label_keyword: str,
+    daily_hours_field: str,
+) -> None:
+    """Shared checker: verifies stops of `stop_type` map to `expected_status` in ELD."""
+    typed_stops = [s for s in stops if s["stop_type"] == stop_type]
+    if not typed_stops:
+        return
+
+    all_timeline = _get_all_timeline(eld_logs)
+
+    matching_segs = [
+        seg for seg in all_timeline
+        if seg["status"] == expected_status and label_keyword in seg["label"].lower()
+    ]
+    assert len(matching_segs) >= len(typed_stops), (
+        f"Found {len(typed_stops)} {stop_type} stop(s) but only "
+        f"{len(matching_segs)} {expected_status} '{label_keyword}' segment(s) in ELD timeline."
+    )
+
+    wrong_statuses = {"OFF", "SB", "ON", "D"} - {expected_status}
+    wrong_segs = [
+        seg for seg in all_timeline
+        if seg["status"] in wrong_statuses and label_keyword in seg["label"].lower()
+    ]
+    assert len(wrong_segs) == 0, (
+        f"{stop_type} segment(s) found with wrong status in ELD: {wrong_segs}"
+    )
+
+    for stop in typed_stops:
+        day_idx = int(stop["arrival_hour"] / 24)
+        for log in eld_logs:
+            if log["day_number"] == day_idx + 1:
+                assert log[daily_hours_field] > 0, (
+                    f"ELD Day {log['day_number']} has {stop_type} stop but "
+                    f"{daily_hours_field} is 0."
+                )
+
+
 def _check_rest_stops_are_off_duty_in_eld(stops: list[dict], eld_logs: list[dict]) -> None:
-    """
-    Every mandatory 30-minute rest stop must appear as OFF_DUTY in the ELD
-    timeline — never as ON_DUTY or SB.
-
-    This enforces the FMCSA model: the qualifying break is off-duty and must
-    NOT consume the 14-hour on-duty window. If a rest stop is mapped to ON
-    in the ELD, the 14h window would be incorrectly shortened.
-
-    Also verifies that the ELD log containing the break has non-zero
-    off_duty_hours — a rest stop that silently disappears from the totals
-    would be a generator bug.
-    """
+    """Every mandatory rest stop must appear as OFF_DUTY in the ELD timeline."""
     rest_stops = [s for s in stops if s["stop_type"] == "rest"]
     if not rest_stops:
-        return  # no break required on this trip — nothing to check
+        return
 
-    all_timeline = [seg for log in eld_logs for seg in log["timeline"]]
-
-    # Every OFF segment with "break" or "mandatory" in the label is a rest entry
-    off_break_segments = [
+    all_timeline = _get_all_timeline(eld_logs)
+    off_break_segs = [
         seg for seg in all_timeline
         if seg["status"] == "OFF"
         and ("break" in seg["label"].lower() or "mandatory" in seg["label"].lower())
     ]
-
-    assert len(off_break_segments) >= len(rest_stops), (
-        f"Found {len(rest_stops)} rest stop(s) in the plan but only "
-        f"{len(off_break_segments)} OFF-duty break segment(s) in the ELD timeline. "
+    assert len(off_break_segs) >= len(rest_stops), (
+        f"Found {len(rest_stops)} rest stop(s) but only "
+        f"{len(off_break_segs)} OFF-duty break segment(s) in ELD timeline. "
         "Check _STOP_DUTY_MAP in logs/generator.py — 'rest' must map to 'OFF'."
     )
 
-    # Confirm no rest stop was accidentally mapped to ON or SB
-    on_break_segments = [
+    wrong_segs = [
         seg for seg in all_timeline
         if seg["status"] in ("ON", "SB")
         and ("break" in seg["label"].lower() or "mandatory" in seg["label"].lower())
     ]
-    assert len(on_break_segments) == 0, (
-        f"Mandatory break segment(s) found with ON or SB status in ELD timeline: "
-        f"{on_break_segments}. The 30-min break must be OFF_DUTY."
+    assert len(wrong_segs) == 0, (
+        f"Mandatory break segment(s) with ON/SB status in ELD: {wrong_segs}. Must be OFF_DUTY."
     )
 
-    # Each day that contains a rest stop must have positive off_duty_hours
     for rest in rest_stops:
-        rest_day_idx = int(rest["arrival_hour"] / 24)
-        matching_logs = [
-            log for log in eld_logs
-            if log["day_number"] == rest_day_idx + 1
-        ]
-        for log in matching_logs:
-            assert log["off_duty_hours"] > 0, (
-                f"ELD Day {log['day_number']} contains a rest stop but "
-                f"off_duty_hours is 0 — the break is not reflected in daily totals."
-            )
+        day_idx = int(rest["arrival_hour"] / 24)
+        for log in eld_logs:
+            if log["day_number"] == day_idx + 1:
+                assert log["off_duty_hours"] > 0, (
+                    f"ELD Day {log['day_number']} has rest stop but off_duty_hours is 0."
+                )
 
 
 def _check_instructions_cover_all_stop_types(
@@ -359,57 +385,14 @@ def _check_fuel_stops_within_interval(stops: list[dict]) -> None:
 
 
 def _check_fuel_stops_are_on_duty_in_eld(stops: list[dict], eld_logs: list[dict]) -> None:
-    """
-    Every fuel stop must appear as ON_DUTY (not driving) in the ELD timeline.
-
-    Fuel stops are on-duty not driving — they count against the 14-hour window
-    and the 70-hour cycle. A regression that maps fuel to OFF or SB would
-    silently under-count on-duty time, producing an incorrect ELD record.
-
-    Also verifies that the ELD log containing the fuel stop has non-zero
-    on_duty_not_driving_hours — a fuel stop that disappears from totals
-    would be a generator bug.
-    """
-    fuel_stops = [s for s in stops if s["stop_type"] == "fuel"]
-    if not fuel_stops:
-        return  # short trip — nothing to check
-
-    all_timeline = [seg for log in eld_logs for seg in log["timeline"]]
-
-    # Every ON segment with "fuel" in the label is a fuel stop entry
-    on_fuel_segments = [
-        seg for seg in all_timeline
-        if seg["status"] == "ON" and "fuel" in seg["label"].lower()
-    ]
-
-    assert len(on_fuel_segments) >= len(fuel_stops), (
-        f"Found {len(fuel_stops)} fuel stop(s) in the plan but only "
-        f"{len(on_fuel_segments)} ON-duty fuel segment(s) in the ELD timeline. "
-        "Check _STOP_DUTY_MAP in logs/generator.py — 'fuel' must map to 'ON'."
+    """Every fuel stop must appear as ON_DUTY (not driving) in the ELD timeline."""
+    _assert_stop_status_in_eld(
+        stops, eld_logs,
+        stop_type="fuel",
+        expected_status="ON",
+        label_keyword="fuel",
+        daily_hours_field="on_duty_not_driving_hours",
     )
-
-    # Confirm no fuel stop was accidentally mapped to OFF or SB
-    wrong_fuel_segments = [
-        seg for seg in all_timeline
-        if seg["status"] in ("OFF", "SB") and "fuel" in seg["label"].lower()
-    ]
-    assert len(wrong_fuel_segments) == 0, (
-        f"Fuel stop segment(s) found with OFF or SB status in ELD timeline: "
-        f"{wrong_fuel_segments}. Fuel stops must be ON_DUTY (not driving)."
-    )
-
-    # Each day that contains a fuel stop must have positive on_duty_not_driving_hours
-    for fuel in fuel_stops:
-        fuel_day_idx = int(fuel["arrival_hour"] / 24)
-        matching_logs = [
-            log for log in eld_logs
-            if log["day_number"] == fuel_day_idx + 1
-        ]
-        for log in matching_logs:
-            assert log["on_duty_not_driving_hours"] > 0, (
-                f"ELD Day {log['day_number']} contains a fuel stop but "
-                f"on_duty_not_driving_hours is 0 — the stop is not reflected in daily totals."
-            )
 
 
 def _check_eld_timeline_continuity(eld_logs: list[dict]) -> None:

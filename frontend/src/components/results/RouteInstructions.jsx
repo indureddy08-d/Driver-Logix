@@ -1,143 +1,171 @@
-// ── Instruction type classification ──────────────────────────────────────────
+// RouteInstructions.jsx — clean professional route instructions
+
+function sanitize(text) {
+  if (!text) return "";
+  return text
+    .replace(/[\u2013\u2014]/g, " - ")
+    .replace(/\u00e2\u20ac[\u201c\u201d\u201e\u201f]/g, '"')
+    .replace(/\u00e2\u20ac\u2122/g, "'")
+    .replace(/\u00e2\u20ac[\u2013\u2014]/g, " - ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 function classifyInstruction(instruction) {
   const t = instruction.toLowerCase();
-  if (t.includes("pre-trip") || t.includes("inspection"))                     return "service";
-  if (t.includes("depart"))                                                    return "transit";
-  if (t.includes("arrive at pickup") || (t.includes("depart") && t.includes("loaded"))) return "transit";
-  if (t.includes("pickup"))                                                    return "pickup";
-  if (t.includes("dropoff"))                                                   return "dropoff";
-  if (t.includes("sleeper"))                                                   return "sleeper";
-  if (t.includes("break") || t.includes("off-duty"))                          return "rest";
-  if (t.includes("fuel"))                                                      return "fuel";
-  return "transit";
+  if (t.includes("pre-trip") || t.includes("inspection")) return "inspection";
+  if (t.includes("sleeper"))                               return "sleeper";
+  if (t.includes("break") || t.includes("off-duty"))      return "break";
+  if (t.includes("fuel"))                                  return "fuel";
+  if (t.includes("arrive at pickup"))                      return "pickup";
+  if (t.includes("dropoff") || t.includes("arrive at dropoff")) return "dropoff";
+  if (t.includes("depart") && t.includes("loaded"))       return "loaded";
+  return "drive";
 }
 
-const CATEGORY_COLOR = {
-  transit:  "var(--c-muted)",
-  pickup:   "#4f8ef7",
-  dropoff:  "#10b981",
-  sleeper:  "#8b5cf6",
-  rest:     "#e8960a",
-  fuel:     "#ef4444",
-  service:  "#6366f1",
+const TYPE = {
+  drive:      { color: "#2563eb", bg: "#eff6ff", border: "#bfdbfe", dot: "#2563eb",  label: "DRIVE"      },
+  loaded:     { color: "#0369a1", bg: "#e0f2fe", border: "#7dd3fc", dot: "#0369a1",  label: "LOADED RUN" },
+  pickup:     { color: "#0369a1", bg: "#e0f2fe", border: "#7dd3fc", dot: "#0369a1",  label: "PICKUP"     },
+  dropoff:    { color: "#059669", bg: "#ecfdf5", border: "#6ee7b7", dot: "#059669",  label: "DROPOFF"    },
+  inspection: { color: "#6366f1", bg: "#eef2ff", border: "#a5b4fc", dot: "#6366f1",  label: "INSPECTION" },
+  break:      { color: "#d97706", bg: "#fffbeb", border: "#fcd34d", dot: "#d97706",  label: "BREAK"      },
+  sleeper:    { color: "#7c3aed", bg: "#f5f3ff", border: "#c4b5fd", dot: "#7c3aed",  label: "REST"       },
+  fuel:       { color: "#dc2626", bg: "#fef2f2", border: "#fca5a5", dot: "#dc2626",  label: "FUEL"       },
 };
 
-// Categories that get a left accent bar — compliance-critical stops
-const ACCENT_CATEGORIES = new Set(["rest", "sleeper", "fuel"]);
+const COMPLIANCE = new Set(["break", "sleeper", "fuel"]);
 
-// ── Detail token parser ───────────────────────────────────────────────────────
-
-function parseDetailTokens(details) {
-  if (!details) return { prose: details || "", tokens: [] };
-
-  const tokens = [];
-
-  // Day/time: "Day 2, 00:00"
-  const daytimeRe = /Day\s+\d+,\s+\d{2}:\d{2}/g;
-  let m;
-  while ((m = daytimeRe.exec(details)) !== null) {
-    tokens.push({ type: "daytime", value: m[0] });
-  }
-
-  // Duration: "16h 44m" or "30m" or "1h" — but not inside distance values
-  const durationRe = /\b(\d+h(?:\s+\d+m)?|\d+m)(?!\s*i)/g;
-  while ((m = durationRe.exec(details)) !== null) {
-    tokens.push({ type: "duration", value: m[1] });
-  }
-
-  // Distance: "1,234 mi" or "920.0 mi"
-  const distanceRe = /[\d,]+(?:\.\d+)?\s+mi\b/g;
-  while ((m = distanceRe.exec(details)) !== null) {
-    tokens.push({ type: "distance", value: m[0] });
-  }
-
-  return { prose: details, tokens };
+function parseDetails(details) {
+  if (!details) return { daytimes: [], distances: [], durations: [], prose: "" };
+  const clean     = sanitize(details);
+  const daytimes  = [...clean.matchAll(/Day\s+\d+,\s+\d{2}:\d{2}/g)].map(m => m[0]);
+  const distances = [...clean.matchAll(/[\d,]+(?:\.\d+)?\s+mi\b/g)].map(m => m[0]);
+  const durations = [...clean.matchAll(/\b(\d+h(?:\s+\d+m)?|\d+m)(?!\s*i)/g)].map(m => m[1]);
+  const cfrMatch  = clean.match(/\(49 CFR [^)]+\)/);
+  const cfr       = cfrMatch ? cfrMatch[0] : null;
+  const prose     = cfr ? clean.replace(cfr, "").trim() : clean;
+  const hasTokens = daytimes.length + distances.length + durations.length > 0;
+  return { daytimes, distances, durations, prose: hasTokens && !COMPLIANCE.has("") ? prose : prose, cfr, hasTokens };
 }
 
-// ── Single instruction row ────────────────────────────────────────────────────
-
-function InstructionRow({ item }) {
-  const category   = classifyInstruction(item.instruction);
-  const color      = CATEGORY_COLOR[category];
-  const hasAccent  = ACCENT_CATEGORIES.has(category);
-  const { prose, tokens } = parseDetailTokens(item.details);
-
-  const daytimes  = tokens.filter((t) => t.type === "daytime");
-  const durations = tokens.filter((t) => t.type === "duration");
-  const distances = tokens.filter((t) => t.type === "distance");
-
-  // Show prose for compliance-critical steps (rest/sleeper/fuel) even when
-  // tokens exist — the CFR citation and context matter for those steps.
-  // Suppress prose for transit/pickup/dropoff/service steps where tokens
-  // already carry all the useful information.
-  const showProse = prose && (tokens.length === 0 || hasAccent);
-
-  // Extract CFR reference if present for special treatment
-  const cfrMatch = prose?.match(/\(49 CFR [^)]+\)/);
-  const cfrRef = cfrMatch ? cfrMatch[0] : null;
-  const proseWithoutCFR = cfrRef ? prose.replace(cfrRef, "").trim() : prose;
+function StepRow({ item, isLast }) {
+  const type = classifyInstruction(item.instruction);
+  const cfg  = TYPE[type];
+  const isCompliance = COMPLIANCE.has(type);
+  const { daytimes, distances, durations, prose, cfr, hasTokens } = parseDetails(item.details);
+  const showProse = prose && (!hasTokens || isCompliance);
 
   return (
-    <div className={`ri-row ${hasAccent ? "ri-row-accent" : ""}`}
-         style={hasAccent ? { "--ri-accent": color } : undefined}>
+    <div style={{ display: "flex", gap: 16, paddingBottom: isLast ? 0 : 20 }}>
 
-      {/* Step number — colored by category */}
-      <div className="ri-step" style={{ color }}>
-        {item.step}
+      {/* Left: step indicator */}
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, width: 32 }}>
+        <div style={{
+          width: 32, height: 32, borderRadius: "50%",
+          background: cfg.bg, border: `2px solid ${cfg.border}`,
+          display: "flex", alignItems: "center", justifyContent: "center",
+          fontSize: 11, fontWeight: 800, color: cfg.color, flexShrink: 0,
+        }}>
+          {item.step}
+        </div>
+        {!isLast && (
+          <div style={{ width: 2, flex: 1, minHeight: 16, background: "#f1f5f9", marginTop: 4 }} />
+        )}
       </div>
 
-      {/* Content */}
-      <div className="ri-body">
+      {/* Right: content */}
+      <div style={{ flex: 1, paddingTop: 4, paddingBottom: isLast ? 0 : 4 }}>
 
-        {/* Primary action */}
-        <div className="ri-title">{item.instruction}</div>
+        {/* Type label */}
+        <div style={{
+          fontSize: 10, fontWeight: 700, color: cfg.color,
+          letterSpacing: ".8px", marginBottom: 4,
+        }}>
+          {cfg.label}
+        </div>
 
-        {/* Structured data row */}
-        {tokens.length > 0 && (
-          <div className="ri-data">
-            {daytimes.map((t, i) => (
-              <span key={`dt-${i}`} className="ri-data-time" style={{ color }}>
-                {t.value}
-              </span>
+        {/* Instruction */}
+        <div style={{ fontSize: 14, fontWeight: 600, color: "#0f172a", lineHeight: 1.4, marginBottom: hasTokens || showProse ? 8 : 0 }}>
+          {sanitize(item.instruction)}
+        </div>
+
+        {/* Tokens row */}
+        {hasTokens && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: showProse ? 8 : 0 }}>
+            {daytimes.map((v, i) => (
+              <span key={i} style={{
+                fontSize: 11, fontWeight: 700, color: cfg.color,
+                background: cfg.bg, border: `1px solid ${cfg.border}`,
+                padding: "3px 10px", borderRadius: 20,
+              }}>{v}</span>
             ))}
-            {distances.map((t, i) => (
-              <span key={`di-${i}`} className="ri-data-num">{t.value}</span>
+            {distances.map((v, i) => (
+              <span key={i} style={{
+                fontSize: 11, fontWeight: 600, color: "#334155",
+                background: "#f8fafc", border: "1px solid #e2e8f0",
+                padding: "3px 10px", borderRadius: 20,
+              }}>{v}</span>
             ))}
-            {durations.map((t, i) => (
-              <span key={`du-${i}`} className="ri-data-num">{t.value}</span>
+            {durations.map((v, i) => (
+              <span key={i} style={{
+                fontSize: 11, fontWeight: 600, color: "#334155",
+                background: "#f8fafc", border: "1px solid #e2e8f0",
+                padding: "3px 10px", borderRadius: 20,
+              }}>{v}</span>
             ))}
           </div>
         )}
 
-        {/* Prose — shown for compliance steps and when no tokens exist */}
+        {/* Compliance prose */}
         {showProse && (
-          <div className="ri-prose">
-            {proseWithoutCFR}
-            {cfrRef && <span className="ri-cfr">{cfrRef}</span>}
+          <div style={{
+            fontSize: 12, color: "#475569", lineHeight: 1.65,
+            background: cfg.bg, border: `1px solid ${cfg.border}`,
+            borderRadius: 8, padding: "10px 14px",
+          }}>
+            {prose}
+            {cfr && <span style={{ fontSize: 11, color: "#94a3b8", fontStyle: "italic", marginLeft: 6 }}>{cfr}</span>}
           </div>
         )}
-
       </div>
     </div>
   );
 }
 
-// ── Main component ────────────────────────────────────────────────────────────
-
 export default function RouteInstructions({ instructions }) {
   if (!instructions?.length) {
     return (
-      <div className="timeline-empty">
+      <div style={{ padding: "48px 0", textAlign: "center", fontSize: 13, color: "#94a3b8" }}>
         Plan a trip to see step-by-step driving instructions here.
       </div>
     );
   }
 
   return (
-    <div className="ri-list">
-      {instructions.map((item) => (
-        <InstructionRow key={item.step} item={item} />
+    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 12, padding: "24px" }}>
+
+      {/* Header */}
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        marginBottom: 20, paddingBottom: 14, borderBottom: "1px solid #f1f5f9",
+      }}>
+        <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Route Instructions</span>
+        <span style={{
+          fontSize: 11, fontWeight: 600, color: "#64748b",
+          background: "#f1f5f9", padding: "3px 10px", borderRadius: 20,
+        }}>
+          {instructions.length} steps
+        </span>
+      </div>
+
+      {/* Steps */}
+      {instructions.map((item, idx) => (
+        <StepRow
+          key={item.step}
+          item={item}
+          isLast={idx === instructions.length - 1}
+        />
       ))}
     </div>
   );

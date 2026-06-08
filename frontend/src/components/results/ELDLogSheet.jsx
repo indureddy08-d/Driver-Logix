@@ -314,6 +314,10 @@ function LogCard({ log, driverInfo = {} }) {
 // ── Print toolbar ─────────────────────────────────────────────────────────────
 
 function PrintToolbar({ logCount }) {
+  function handlePrint() {
+    window.print();
+  }
+
   return (
     <div className="eld-print-toolbar">
       <span className="eld-print-info">
@@ -322,7 +326,7 @@ function PrintToolbar({ logCount }) {
       <button
         type="button"
         className="eld-print-btn"
-        onClick={() => window.print()}
+        onClick={handlePrint}
       >
         <Printer size={14} strokeWidth={2} />
         Print / Save as PDF

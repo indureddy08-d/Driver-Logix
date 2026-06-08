@@ -2,17 +2,21 @@
 Trip Planning Orchestrator
 
 Coordinates the three domain modules:
-  routing    → resolves distances
-  compliance → enforces HOS rules
-  logs       → generates ELD log sheets
+  routing    â†’ resolves distances
+  compliance â†’ enforces HOS rules
+  logs       â†’ generates ELD log sheets
 
-Views call this module. Nothing in here touches the ORM —
+Views call this module. Nothing in here touches the ORM  - 
 persistence is the view's responsibility.
 """
 from __future__ import annotations
+import html
+import logging
 from dataclasses import dataclass
 
 from routing.service import get_route as resolve_route
+
+logger = logging.getLogger(__name__)
 from compliance.hos_rules import (
     MAX_DRIVING_PER_SHIFT, MAX_ON_DUTY_PER_SHIFT, REQUIRED_OFF_DUTY,
     CYCLE_LIMIT, MANDATORY_BREAK_AFTER, MANDATORY_BREAK_DURATION,
@@ -23,21 +27,42 @@ from logs.generator import generate as generate_eld_logs
 from trips.invariants import assert_plan_invariants, assert_cross_layer_consistency
 
 
+def _sanitize(value: str) -> str:
+    """Escape HTML special characters in a user-supplied location string for output only."""
+    return html.escape(str(value).strip())
+
+
 def plan(
     current_location: str,
     pickup_location: str,
     dropoff_location: str,
     cycle_used: float,
+    current_location_label: str | None = None,
 ) -> dict:
     """
     Build a fully HOS-compliant trip plan.
 
-    Raises ValueError immediately if the driver's cycle is already
-    exhausted — no routing calls are made in that case.
+    current_location_label: optional human-readable name for current_location
+    when GPS coordinates are passed (e.g. 'Hubballi, Karnataka' instead of
+    '15.361120,75.121994'). Used for display labels only  -  routing still uses
+    the raw current_location value.
     """
-    # ── Upfront cycle guard ───────────────────────────────────────────────────
-    # Check before calling any external service. A driver at or above the
-    # 70-hour limit cannot legally begin a new trip without a 34-hour restart.
+    current_location  = str(current_location).strip()
+    pickup_location   = str(pickup_location).strip()
+    dropoff_location  = str(dropoff_location).strip()
+
+    # Use the label for display if provided and non-empty, otherwise
+    # check if current_location looks like raw coords and use a fallback
+    import re as _re
+    _is_coords = bool(_re.match(r'^-?\d{1,3}\.\d+,-?\d{1,3}\.\d+$', current_location.strip()))
+    if current_location_label and str(current_location_label).strip():
+        display_current = str(current_location_label).strip()
+    elif _is_coords:
+        # Raw coords with no label  -  use a generic fallback
+        display_current = "Current Location"
+    else:
+        display_current = current_location
+
     if cycle_used >= CYCLE_LIMIT:
         used_display = int(cycle_used) if cycle_used == int(cycle_used) else cycle_used
         raise ValueError(
@@ -48,17 +73,53 @@ def plan(
     deadhead_route = resolve_route(current_location, [], pickup_location)
     loaded_route   = resolve_route(pickup_location,  [], dropoff_location)
 
+    logger.info(
+        "Route resolved: provider=%s from_cache=%s "
+        "deadhead=%.1fmi(%d coords) loaded=%.1fmi(%d coords)",
+        deadhead_route.provider,
+        deadhead_route.from_cache or loaded_route.from_cache,
+        deadhead_route.total_distance_miles,
+        sum(len(l.coordinates) for l in deadhead_route.legs),
+        loaded_route.total_distance_miles,
+        sum(len(l.coordinates) for l in loaded_route.legs),
+    )
+
+    # Capture route legs for map rendering — included in the API response
+    # Use all leg coordinates from each route (ORS returns one leg per segment)
+    def _extract_coords(route_result):
+        all_coords = []
+        for leg in route_result.legs:
+            all_coords.extend([{"lat": c.lat, "lng": c.lng} for c in leg.coordinates])
+        return all_coords
+
+    route_legs = [
+        {
+            "from_label":     display_current,
+            "to_label":       pickup_location,
+            "distance_miles": round(deadhead_route.total_distance_miles, 1),
+            "duration_hours": round(deadhead_route.total_duration_hours, 3),
+            "coordinates":    _extract_coords(deadhead_route),
+        },
+        {
+            "from_label":     pickup_location,
+            "to_label":       dropoff_location,
+            "distance_miles": round(loaded_route.total_distance_miles, 1),
+            "duration_hours": round(loaded_route.total_duration_hours, 3),
+            "coordinates":    _extract_coords(loaded_route),
+        },
+    ]
+
     deadhead_miles = deadhead_route.total_distance_miles
     loaded_miles   = loaded_route.total_distance_miles
     total_miles    = deadhead_miles + loaded_miles
 
-    # ── Two duration sources — both exposed, neither hidden ──────────────────
+    # â”€â”€ Two duration sources  -  both exposed, neither hidden â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # provider_duration_hours: real-world driving time from the routing API
     #   (ORS accounts for road types, speed limits, HGV restrictions).
-    #   Used for display only — shown on the map tab and in the summary.
+    #   Used for display only  -  shown on the map tab and in the summary.
     #
     # planner_duration_hours: simulation time derived from miles / AVG_SPEED_MPH.
-    #   Used for ALL HOS calculations — stop scheduling, cycle math, ELD logs.
+    #   Used for ALL HOS calculations  -  stop scheduling, cycle math, ELD logs.
     #   The HOS engine is a step-by-step simulation at a fixed speed; it cannot
     #   consume variable real-world durations without breaking the rule engine.
     #
@@ -71,6 +132,7 @@ def plan(
         deadhead_miles, loaded_miles, total_miles,
         pickup_location, dropoff_location, cycle_used,
         current_location=current_location,
+        display_current=display_current,
     )
 
     eld_logs = generate_eld_logs(stops, elapsed_hours)
@@ -91,9 +153,9 @@ def plan(
         "total_distance_miles": round(total_miles, 1),
         "deadhead_miles": round(deadhead_miles, 1),
         "loaded_miles": round(loaded_miles, 1),
-        # Simulation duration — used for all HOS/cycle/ELD calculations (miles ÷ AVG_SPEED_MPH)
+        # Simulation duration  -  used for all HOS/cycle/ELD calculations (miles Ã· AVG_SPEED_MPH)
         "estimated_total_hours": round(elapsed_hours, 2),
-        # Provider duration — real-world driving time from the routing API (display only)
+        # Provider duration  -  real-world driving time from the routing API (display only)
         "provider_driving_hours": provider_duration_hours,
         "cycle_hours_used_after_trip": round(cycle_used + elapsed_hours, 2),
         "cycle_hours_remaining": cycle_remaining,
@@ -101,18 +163,18 @@ def plan(
         "number_of_days": len(eld_logs),
     }
 
-    # ── Invariant checks ──────────────────────────────────────────────────────
+    # â”€â”€ Invariant checks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # Validate structural correctness before returning or persisting anything.
-    # Raises AssertionError if the engine produced inconsistent output —
+    # Raises AssertionError if the engine produced inconsistent output  - 
     # this should never happen in production but catches regressions immediately.
     assert_plan_invariants(stops, eld_logs, summary)
 
     route_instructions = _build_instructions(
-        current_location, pickup_location, dropoff_location,
+        display_current, pickup_location, dropoff_location,
         deadhead_miles, loaded_miles, stops,
     )
 
-    # ── Cross-layer consistency ───────────────────────────────────────────────
+    # â”€â”€ Cross-layer consistency â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # Verify that summary, stops, ELD logs, and route instructions all agree.
     assert_cross_layer_consistency(stops, eld_logs, summary, route_instructions)
 
@@ -123,10 +185,17 @@ def plan(
         "eld_logs": eld_logs,
         "warnings": warnings,
         "assumptions": assumptions,
+        "route": {
+            "legs": route_legs,
+            "total_distance_miles": round(total_miles, 1),
+            "total_duration_hours": round(provider_duration_hours, 3),
+            "from_cache": deadhead_route.from_cache or loaded_route.from_cache,
+            "provider": deadhead_route.provider,
+        },
     }
 
 
-# ── Shift state dataclass ─────────────────────────────────────────────────────
+# â”€â”€ Shift state dataclass â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @dataclass
 class _ShiftState:
@@ -144,17 +213,36 @@ class _ShiftState:
     drive_since_break: float = 0.0 # driving hours since last qualifying break
 
 
-# ── Stop schedule builder ─────────────────────────────────────────────────────
+# â”€â”€ Stop schedule builder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def _route_location_label(
+    miles_covered: float, deadhead: float, total: float,
+    current_location: str, pickup: str, dropoff: str,
+) -> str:
+    """Return a human-readable mid-route location label with HTML-escaped strings."""
+    s_current = html.escape(current_location)
+    s_pickup  = html.escape(pickup)
+    s_dropoff = html.escape(dropoff)
+    if miles_covered <= deadhead:
+        origin = s_current if s_current else "Departure"
+        return f"En route to {s_pickup} (~{round(miles_covered):,} mi from {origin})"
+    loaded_covered = miles_covered - deadhead
+    return f"En route to {s_dropoff} (~{round(loaded_covered):,} mi from {s_pickup})"
+
 
 def _build_stop_schedule(
     deadhead: float, loaded: float, total: float,
     pickup: str, dropoff: str, cycle_used: float,
     current_location: str = "",
+    display_current: str = "",
 ) -> tuple[list[dict], float]:
     """
     State-machine that walks the route mile by mile and inserts
     HOS-mandated stops exactly when a limit is reached.
+    display_current is used for labels; current_location is used for routing.
     """
+    # Use display_current for all human-readable labels
+    label_current = display_current or current_location
     stops: list[dict] = []
     s = _ShiftState(cycle=cycle_used)
     fuel_stop_count = 0  # tracks ordinal for human-readable notes
@@ -172,14 +260,14 @@ def _build_stop_schedule(
         s.elapsed += duration
 
         if stop_type in ("pickup", "dropoff", "pre_trip"):
-            # On-duty not driving — counts against 14h window and 70h cycle
+            # On-duty not driving  -  counts against 14h window and 70h cycle
             s.on_duty_today += duration
             s.cycle += duration
 
         elif stop_type == "fuel":
             # Fuel stop: on-duty not driving for 14h/cycle accounting.
             # Per our operational assumption, a fuel stop interrupts driving
-            # and resets the 8-hour break accumulator — the driver is out of
+            # and resets the 8-hour break accumulator  -  the driver is out of
             # the cab and not driving during this time.
             # (49 CFR 395.3 requires the break to be off-duty or sleeper berth
             # to satisfy the formal break rule, but for this simulation we treat
@@ -191,11 +279,11 @@ def _build_stop_schedule(
 
         elif stop_type == "rest":
             # Mandatory 30-minute break (49 CFR 395.3(a)(3)(ii)).
-            # Modeled as OFF_DUTY — it does NOT count against the 14-hour
-            # on-duty window. The ELD generator maps "rest" → OFF status.
+            # Modeled as OFF_DUTY  -  it does NOT count against the 14-hour
+            # on-duty window. The ELD generator maps "rest" â†’ OFF status.
             # drive_since_break is reset so the 8h accumulator restarts.
             s.drive_since_break = 0.0
-            # Note: no on_duty_today increment — off-duty time is excluded
+            # Note: no on_duty_today increment  -  off-duty time is excluded
             # from the 14h window calculation.
 
         elif stop_type == "sleeper":
@@ -206,24 +294,11 @@ def _build_stop_schedule(
             s.on_duty_today = 0.0
             s.drive_since_break = 0.0
 
-    def _route_location_label(miles_covered: float) -> str:
-        """
-        Return a human-readable location label for a mid-route stop.
-
-        Instead of "Mile Marker 440 (40% of route)" we produce a label like
-        "En route, ~440 mi from [origin] (near [pickup])" by interpolating
-        between the known named waypoints. This gives the Remarks section
-        the city-level context that FMCSA logbooks require.
-        """
-        pct = miles_covered / total if total else 0
-        if miles_covered <= deadhead:
-            # Still on the deadhead leg — between current_location and pickup
-            origin_label = current_location or "Departure"
-            return f"En route to {pickup} (~{round(miles_covered):,} mi from {origin_label})"
-        else:
-            # On the loaded leg — between pickup and dropoff
-            loaded_covered = miles_covered - deadhead
-            return f"En route to {dropoff} (~{round(loaded_covered):,} mi from {pickup})"
+    def _loc_label(miles_covered: float) -> str:
+        return _route_location_label(
+            miles_covered, deadhead, total,
+            label_current, pickup, dropoff,
+        )
 
     def drive(miles: float) -> None:
         nonlocal fuel_stop_count
@@ -246,26 +321,24 @@ def _build_stop_schedule(
                 if to_break <= 0.001:
                     add_stop(
                         "rest",
-                        _route_location_label(s.miles_covered),
+                        _loc_label(s.miles_covered),
                         MANDATORY_BREAK_DURATION,
-                        "Mandatory 30-minute off-duty break — 8-hour driving rule "
+                        "Mandatory 30-minute off-duty break  -  8-hour driving rule "
                         "(49 CFR 395.3(a)(3)(ii))",
                     )
                     continue
 
-                # 11h or 14h window exhausted — insert a 10h sleeper berth reset.
                 add_stop(
                     "sleeper",
-                    _route_location_label(s.miles_covered),
+                    _loc_label(s.miles_covered),
                     REQUIRED_OFF_DUTY,
-                    "Sleeper Berth (10h) — resets the 11h driving and 14h on-duty "
+                    "Sleeper Berth (10h)  -  resets the 11h driving and 14h on-duty "
                     "windows for the next shift (49 CFR 395.3(a)(1))",
                 )
                 continue
 
             max_miles = max_drive_h * AVG_SPEED_MPH
 
-            # Fuel stop intercepts before the driving limit
             if to_fuel < min(remaining, max_miles):
                 fuel_h = to_fuel / AVG_SPEED_MPH
                 _advance(s, fuel_h, to_fuel)
@@ -274,9 +347,9 @@ def _build_stop_schedule(
                 ordinal = {1: "1st", 2: "2nd", 3: "3rd"}.get(fuel_stop_count, f"{fuel_stop_count}th")
                 add_stop(
                     "fuel",
-                    _route_location_label(s.miles_covered),
+                    _loc_label(s.miles_covered),
                     FUEL_STOP_DURATION,
-                    f"Fuel stop #{fuel_stop_count} ({ordinal}) — "
+                    f"Fuel stop #{fuel_stop_count} ({ordinal})  -  "
                     f"required every {int(FUEL_INTERVAL_MILES):,} miles "
                     f"(at mile {round(s.miles_covered):,} of {round(total):,})",
                 )
@@ -288,10 +361,10 @@ def _build_stop_schedule(
             _advance(s, actual_h, actual_miles)
             remaining -= actual_miles
 
-    # Pre-trip inspection — on-duty not driving, 15 minutes.
+    # Pre-trip inspection  -  on-duty not driving, 15 minutes.
     # Standard practice before every dispatch. Counts against the 14h window.
     add_stop(
-        "pre_trip", current_location or "Departure Point", PRE_TRIP_DURATION,
+        "pre_trip", label_current or "Departure Point", PRE_TRIP_DURATION,
         "On-duty: pre-trip vehicle inspection (15 min)",
     )
 
@@ -319,7 +392,7 @@ def _mile_label(covered: float, total: float) -> str:
     return f"Mile Marker {round(covered):,} ({pct}% of route)"
 
 
-# ── Warnings & assumptions ────────────────────────────────────────────────────
+# â”€â”€ Warnings & assumptions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _build_warnings_and_assumptions(
     cycle_used: float,
@@ -389,7 +462,7 @@ def _build_warnings_and_assumptions(
     return warnings, assumptions
 
 
-# ── Route instructions ────────────────────────────────────────────────────────
+# â”€â”€ Route instructions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _fmt(hours: float) -> str:
     """
@@ -398,7 +471,7 @@ def _fmt(hours: float) -> str:
     For values under 24h: shows hours and minutes, e.g. "3h 32m".
     For values at or over 24h: shows the calendar day and time-of-day,
     e.g. "Day 2, 00:00" or "Day 2, 01:30". This makes route instructions
-    unambiguous when events cross midnight — "24h" alone looks like a
+    unambiguous when events cross midnight  -  "24h" alone looks like a
     duration, not a day boundary.
     """
     total_minutes = round(hours * 60)
@@ -423,120 +496,113 @@ def _build_instructions(
     steps: list[dict] = []
     n = 1
 
-    # Step 1 is always the depart — but if there's a pre_trip stop,
-    # that becomes step 1 and depart becomes step 2.
     has_pre_trip = any(s["stop_type"] == "pre_trip" for s in stops)
-
     if not has_pre_trip:
-        deadhead_drive_time = deadhead / AVG_SPEED_MPH
-        steps.append({
-            "step": n,
-            "instruction": f"Depart {current}",
-            "details": (
-                f"Deadhead to pickup — {round(deadhead, 1):,} mi, "
-                f"HOS sim drive: {_fmt(deadhead_drive_time)}."
-            ),
-        })
+        steps.append(_depart_step(n, current, deadhead))
         n += 1
 
     for stop in stops:
-        t         = stop["stop_type"]
-        arrival   = stop["arrival_hour"]
-        duration  = stop["duration_hours"]
-        departure = arrival + duration
-        location  = stop["location_name"]
-
-        if t == "pre_trip":
-            steps.append({
-                "step": n,
-                "instruction": f"Pre-Trip Inspection — {current}",
-                "details": (
-                    f"On-duty: vehicle inspection ({_fmt(duration)}). "
-                    f"Elapsed HOS time: {_fmt(departure)}."
-                ),
-            })
-            n += 1
-            deadhead_drive_time = deadhead / AVG_SPEED_MPH
-            steps.append({
-                "step": n,
-                "instruction": f"Depart {current}",
-                "details": (
-                    f"Deadhead to pickup — {round(deadhead, 1):,} mi, "
-                    f"HOS sim drive: {_fmt(deadhead_drive_time)}."
-                ),
-            })
-            n += 1
-
-        elif t == "pickup":
-            steps.append({
-                "step": n,
-                "instruction": f"Arrive at Pickup — {pickup}",
-                "details": (
-                    f"Loading and paperwork: {_fmt(PICKUP_DURATION)}. "
-                    f"Elapsed HOS time: {_fmt(departure)}."
-                ),
-            })
-            n += 1
-            loaded_drive_time = loaded / AVG_SPEED_MPH
-            steps.append({
-                "step": n,
-                "instruction": f"Depart {pickup} — loaded",
-                "details": (
-                    f"Loaded run to dropoff — {round(loaded, 1):,} mi, "
-                    f"HOS sim drive: {_fmt(loaded_drive_time)}."
-                ),
-            })
-            n += 1
-
-        elif t == "dropoff":
-            steps.append({
-                "step": n,
-                "instruction": f"Arrive at Dropoff — {dropoff}",
-                "details": (
-                    f"Unloading and paperwork: {_fmt(DROPOFF_DURATION)}. "
-                    f"Total HOS trip time: {_fmt(departure)}."
-                ),
-            })
-            n += 1
-
-        elif t == "rest":
-            steps.append({
-                "step": n,
-                "instruction": "Mandatory 30-Minute Off-Duty Break",
-                "details": (
-                    f"{location}. "
-                    f"Required after 8h cumulative driving (49 CFR 395.3). "
-                    f"Elapsed: {_fmt(arrival)} — resume at {_fmt(departure)}."
-                ),
-            })
-            n += 1
-
-        elif t == "sleeper":
-            steps.append({
-                "step": n,
-                "instruction": "Sleeper Berth (10h)",
-                "details": (
-                    f"{location}. "
-                    f"11h driving or 14h on-duty window exhausted — "
-                    f"10h rest resets both windows for the next shift "
-                    f"(49 CFR 395.3(a)(1)). "
-                    f"Elapsed: {_fmt(arrival)} — resume driving at {_fmt(departure)}."
-                ),
-            })
-            n += 1
-
-        elif t == "fuel":
-            total_route_miles = round(deadhead + loaded)
-            steps.append({
-                "step": n,
-                "instruction": f"Fuel Stop — {location}",
-                "details": (
-                    f"At mile {round(stop['cumulative_miles']):,} of {total_route_miles:,} — "
-                    f"required every {int(FUEL_INTERVAL_MILES):,} miles. "
-                    f"Duration: {_fmt(duration)}. "
-                    f"Elapsed: {_fmt(arrival)} — resume at {_fmt(departure)}."
-                ),
-            })
-            n += 1
+        new_steps = _stop_to_steps(stop, n, current, pickup, dropoff, deadhead, loaded)
+        n += len(new_steps)
+        steps.extend(new_steps)
 
     return steps
+
+
+def _depart_step(n: int, current: str, deadhead: float) -> dict:
+    return {
+        "step": n,
+        "instruction": f"Depart {html.escape(current)}",
+        "details": (
+            f"Deadhead to pickup  -  {round(deadhead, 1):,} mi, "
+            f"HOS sim drive: {_fmt(deadhead / AVG_SPEED_MPH)}."
+        ),
+    }
+
+
+def _stop_to_steps(
+    stop: dict, n: int,
+    current: str, pickup: str, dropoff: str,
+    deadhead: float, loaded: float,
+) -> list[dict]:
+    t = stop["stop_type"]
+    if t in ("pre_trip", "pickup", "dropoff"):
+        return _named_location_steps(stop, n, current, pickup, dropoff, deadhead, loaded)
+    return _transit_stop_steps(stop, n)
+
+
+def _named_location_steps(
+    stop: dict, n: int,
+    current: str, pickup: str, dropoff: str,
+    deadhead: float, loaded: float,
+) -> list[dict]:
+    t        = stop["stop_type"]
+    duration = stop["duration_hours"]
+    depart   = stop["arrival_hour"] + duration
+    s_current = html.escape(current)
+    s_pickup  = html.escape(pickup)
+    s_dropoff = html.escape(dropoff)
+
+    if t == "pre_trip":
+        return [
+            {
+                "step": n,
+                "instruction": f"Pre-Trip Inspection  -  {s_current}",
+                "details": f"On-duty: vehicle inspection ({_fmt(duration)}). Elapsed HOS time: {_fmt(depart)}.",
+            },
+            _depart_step(n + 1, s_current, deadhead),
+        ]
+    if t == "pickup":
+        return [
+            {
+                "step": n,
+                "instruction": f"Arrive at Pickup  -  {s_pickup}",
+                "details": f"Loading and paperwork: {_fmt(PICKUP_DURATION)}. Elapsed HOS time: {_fmt(depart)}.",
+            },
+            {
+                "step": n + 1,
+                "instruction": f"Depart {s_pickup}  -  loaded",
+                "details": f"Loaded run to dropoff  -  {round(loaded, 1):,} mi, HOS sim drive: {_fmt(loaded / AVG_SPEED_MPH)}.",
+            },
+        ]
+    return [{
+        "step": n,
+        "instruction": f"Arrive at Dropoff  -  {s_dropoff}",
+        "details": f"Unloading and paperwork: {_fmt(DROPOFF_DURATION)}. Total HOS trip time: {_fmt(depart)}.",
+    }]
+
+
+def _transit_stop_steps(stop: dict, n: int) -> list[dict]:
+    t        = stop["stop_type"]
+    arrival  = stop["arrival_hour"]
+    duration = stop["duration_hours"]
+    depart   = arrival + duration
+    location = html.escape(stop["location_name"])
+
+    if t == "rest":
+        return [{
+            "step": n,
+            "instruction": "Mandatory 30-Minute Off-Duty Break",
+            "details": f"{location}. Required after 8h cumulative driving (49 CFR 395.3). Elapsed: {_fmt(arrival)}  -  resume at {_fmt(depart)}.",
+        }]
+    if t == "sleeper":
+        return [{
+            "step": n,
+            "instruction": "Sleeper Berth (10h)",
+            "details": (
+                f"{location}. 11h driving or 14h on-duty window exhausted  -  "
+                f"10h rest resets both windows (49 CFR 395.3(a)(1)). "
+                f"Elapsed: {_fmt(arrival)}  -  resume driving at {_fmt(depart)}."
+            ),
+        }]
+    if t == "fuel":
+        return [{
+            "step": n,
+            "instruction": f"Fuel Stop  -  {location}",
+            "details": (
+                f"At mile {round(stop['cumulative_miles']):,}  -  "
+                f"required every {int(FUEL_INTERVAL_MILES):,} miles. "
+                f"Duration: {_fmt(duration)}. Elapsed: {_fmt(arrival)}  -  resume at {_fmt(depart)}."
+            ),
+        }]
+    return []
